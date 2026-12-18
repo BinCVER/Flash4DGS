@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Flash4DGS on one prepared Neural 3D Video scene (1352x1014, 7k iterations).
+# Usage: bash scripts/train_n3dv.sh <scene> [out_root=outputs/n3dv] [extra train.py flags]
+# ARM=uniform trains the matched 7k Uniform 4DSH baseline.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+scene="$1"; shift
+out_root="${1:-outputs/n3dv}"; shift 2>/dev/null || true
+export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
+
+if [ "${ARM:-flash4dgs}" = "uniform" ]; then
+    python train.py -s "data/N3V/$scene" -m "$out_root/$scene" \
+        --dynamic --backbone flash4dgs --unstride_sh --unstride_geometry --stock_densify \
+        --batch_size 4 --eval -r 2 --sh_degree 3 --cache_images_uint8 --data_device cpu \
+        --iterations 7000 --test_iterations 7000 --save_iterations 7000 \
+        --t_init_fraction 0.1414 --densify_until_num_points 1600000 \
+        --opacity_reset_interval 3000 --final_prune_schedule scaled \
+        --densify_until_iter 3500 --position_lr_max_steps 7000 \
+        --rig_guard off --rig_guard_undrawn off --camera_tone off \
+        --t_step_frames off --opacity_decay_visible 0 "$@"
+else
+    python train.py -s "data/N3V/$scene" -m "$out_root/$scene" \
+        --dynamic --backbone flash4dgs --unstride_sh --unstride_geometry --stock_densify \
+        --batch_size 4 --eval -r 2 --sh_degree 3 --cache_images_uint8 --data_device cpu \
+        --iterations 7000 --test_iterations 7000 --save_iterations 7000 \
+        --verified_growth --max_band 5 --growth_end_iter 3267 \
+        --t_init_fraction 0.035 --densify_until_num_points -1 --opacity_reset_interval -1 "$@"
+fi

@@ -1,0 +1,958 @@
+# Flash4DGS verification-gated 4DSH appearance growth port for Ex4DGS
+# Apply on upstream Ex4DGS commit 7fac64997164fde64732c80261e56adf66ca14df: git apply ports/ex4dgs-flash4dgs.patch
+diff --git a/dataset_utils/colmap/pre_colmap.py b/dataset_utils/colmap/pre_colmap.py
+index 18d5e82..c833568 100644
+--- a/dataset_utils/colmap/pre_colmap.py
++++ b/dataset_utils/colmap/pre_colmap.py
+@@ -140,7 +140,7 @@ class COLMAPDatabase(sqlite3.Connection):
+         return cursor.lastrowid
+ 
+     def add_image(self, name, camera_id,
+-                  prior_q=np.full(4, np.NaN), prior_t=np.full(3, np.NaN), image_id=None):
++                  prior_q=np.full(4, np.nan), prior_t=np.full(3, np.nan), image_id=None):
+         cursor = self.execute(
+             "INSERT INTO images VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+             (image_id, name, camera_id, prior_q[0], prior_q[1], prior_q[2],
+diff --git a/flash4dgs_ex4dgs.py b/flash4dgs_ex4dgs.py
+new file mode 100644
+index 0000000..d1b3a60
+--- /dev/null
++++ b/flash4dgs_ex4dgs.py
+@@ -0,0 +1,279 @@
++"""Flash4DGS allocator on the Ex4DGS backbone.
++
++Ex4DGS stores per-Gaussian SH colour (degree 3: 15 optional angular rows) for a
++static population (_features_rest) and a dynamic population
++(_features_rest_motion).  With --tsh T the colour is 4DSH: T temporal cosine
++bands of 16 rows each follow the angular rows (see gaussian_renderer).  This
++module grows each Gaussian's active prefix over the ladder
++[A1, A2, A3, T1, ..., TT] = rows [0:3], [3:8], [8:15], [15:31], [31:47], ...
++exactly as in the paper's allocator:
++
++  * levels are implicit: an inactive band is identically zero, and its
++    gradient is masked before every optimizer step, so it stays zero through
++    RAdam, cloning, splitting, pruning and static->dynamic extraction without
++    any hook into the model's topology code;
++  * an allocation event freezes the scene, probes |W| training observations
++    (one render + backward each) and reads the zero-point gradient of every
++    Gaussian's next band; the pairwise U-statistic gates eligibility, the
++    normalized coherence scales a bounded proposal along the mean gradient;
++  * the cohort = all eligible owners of the least-tested band; its joint
++    proposal must pass the epsilon-Pareto check on R (relative MSE / DSSIM
++    change) and, unchanged, the same check on the audit set V; then the
++    proposal is committed, the band becomes active and its optimizer moments
++    are cleared.
++"""
++import math
++import random
++
++import torch
++
++from utils.loss_utils import ssim
++from utils.image_utils import psnr
++
++
++def make_bands(n_time_bands):
++    bands = [(0, 3), (3, 8), (8, 15)]
++    for i in range(n_time_bands):
++        bands.append((15 + 16 * i, 31 + 16 * i))
++    return bands
++
++
++def band_levels(rest, bands):
++    """(N,) level of every Gaussian = number of leading non-zero bands of rest (N,R,3)."""
++    n = rest.shape[0]
++    lv = torch.zeros(n, dtype=torch.long, device=rest.device)
++    alive = torch.ones(n, dtype=torch.bool, device=rest.device)
++    for a, z in bands:
++        nz = (rest[:, a:z, :] != 0).flatten(1).any(1)
++        alive &= nz
++        lv += alive.long()
++    return lv
++
++
++def row_mask(levels, prefix, n_rows, device):
++    """(N,R) bool: True where the row is inactive (beyond the prefix)."""
++    rows = torch.arange(n_rows, device=device)[None, :]
++    return rows >= torch.tensor(prefix, device=device)[levels][:, None]
++
++
++class Flash4DGSAllocator:
++    def __init__(self, gaussians, scene, render_fn, pipe, near, far, args, log_path):
++        self.g, self.scene, self.render, self.pipe = gaussians, scene, render_fn, pipe
++        self.near, self.far = near, far
++        self.bands = make_bands(int(getattr(gaussians, "n_time_bands", 0)))
++        self.prefix = [0] + [z for _, z in self.bands]
++        self.n_rows = self.prefix[-1]
++        self.maxw = max(z - a for a, z in self.bands)
++        self.window = int(getattr(args, "probe_views", getattr(args, "occam_window", 8)))
++        self.n_check = int(getattr(args, "check_views", getattr(args, "occam_check", 2)))
++        self.n_audit = int(getattr(args, "audit_views", getattr(args, "occam_audit", 2)))
++        self.r = float(getattr(args, "proposal_radius", getattr(args, "occam_radius", 0.05)))
++        self.tau = self.eps = float(getattr(args, "tau_rel", getattr(args, "occam_eps", 1e-4)))
++        self.gamma = float(getattr(args, "pareto_gain", getattr(args, "occam_gamma", 5e-4)))
++        self.every = int(getattr(args, "alloc_every", getattr(args, "occam_every", 80)))
++        self.start = int(getattr(args, "start_iter", getattr(args, "occam_start", 500)))
++        self.end = int(getattr(args, "growth_end_iter", getattr(args, "occam_end", 30000)))
++        self.band_events = [0] * len(self.bands)
++        self.bg = torch.zeros(3, device="cuda")
++        self.log = open(log_path, "a")
++        self.log.write("bands %s rows %d\n" % (self.bands, self.n_rows)); self.log.flush()
++
++    # ------------------------------------------------------------------ data
++    def _observations(self, k):
++        """k random training observations as (camera, gt image) pairs, loaded lazily."""
++        # re-read every event: Ex4DGS grows the active frame window during training
++        cams, imgs = self.scene.getTrainCameras(shuffle=False, return_path=True)
++        idx = random.sample(range(len(cams)), k)
++        out = []
++        from PIL import Image, ImageFile
++        from utils.general_utils import PILtoTorch
++        ImageFile.LOAD_TRUNCATED_IMAGES = True
++        for i in idx:
++            path, resolution, im_scale = imgs[i]
++            gt = (PILtoTorch(Image.open(path), resolution)[:3, ...] / im_scale).clamp(0, 1).cuda()
++            out.append((cams[i], gt))
++        return out
++
++    def _params(self):
++        p = [self.g._features_rest]
++        if self.g._features_rest_motion.shape[0] > 0:
++            p.append(self.g._features_rest_motion)
++        return p
++
++    def _levels(self, rest):
++        return band_levels(rest, self.bands)
++
++    # ------------------------------------------------------------- masking
++    @torch.no_grad()
++    def mask_grads(self):
++        """Zero the gradient of every inactive row (called before optimizer.step)."""
++        for rest in self._params():
++            if rest.grad is None or rest.shape[0] == 0:
++                continue
++            m = row_mask(self._levels(rest.data), self.prefix, rest.shape[1], rest.device)
++            rest.grad[m] = 0.0
++
++    @torch.no_grad()
++    def active_share(self):
++        rows, n = 0, 0
++        for rest in self._params():
++            if rest.shape[0] == 0:
++                continue
++            lv = self._levels(rest.data)
++            rows += torch.tensor(self.prefix, device=rest.device)[lv].sum().item()
++            n += rest.shape[0]
++        return rows / (float(self.n_rows) * max(n, 1)), n
++
++    # -------------------------------------------------------------- events
++    def maybe_event(self, iteration):
++        if iteration < self.start or iteration > self.end or iteration % self.every != 0:
++            return
++        try:
++            self.event(iteration)
++        except RuntimeError as e:   # keep training alive on a probe failure (e.g. OOM)
++            self.log.write("%d ERROR %s\n" % (iteration, e)); self.log.flush()
++            self.g.optimizer.zero_grad(set_to_none=True)
++            torch.cuda.empty_cache()
++
++    def _render(self, cam):
++        return self.render(cam, self.g, self.pipe, self.bg, near=self.near, far=self.far)
++
++    def _loss(self, image, gt):
++        return 0.8 * (image - gt).abs().mean() + 0.2 * (1.0 - ssim(image, gt))
++
++    def event(self, iteration):
++        g = self.g
++        params = self._params()
++        nb = len(self.bands)
++        k = self.window + self.n_check + self.n_audit
++        obs = self._observations(k)
++        W, R, V = obs[:self.window], obs[self.window:self.window + self.n_check], obs[self.window + self.n_check:]
++        levels = [self._levels(p.data) for p in params]
++        # --- probe: zero-point gradients of the next band, |W| observations
++        g.optimizer.zero_grad(set_to_none=True)
++        sums, energy, visible = [], [], []
++        for p, lv in zip(params, levels):
++            n = p.shape[0]
++            sums.append(torch.zeros(n, self.maxw, 3, device=p.device))   # widest band holds maxw rows
++            energy.append(torch.zeros(n, device=p.device))
++            visible.append(torch.zeros(n, device=p.device))
++        for cam, gt in W:
++            pkg = self._render(cam)
++            loss = self._loss(pkg["render"], gt)
++            loss.backward()
++            vis_all = pkg["visibility_filter"]
++            off = 0
++            for j, (p, lv) in enumerate(zip(params, levels)):
++                n = p.shape[0]
++                grad = p.grad
++                vis = vis_all[off:off + n]
++                off += n
++                if grad is None:
++                    continue
++                gj = self._next_band_grad(grad, lv)          # (n,maxw,3), zero-padded
++                gj[~vis] = 0.0
++                sums[j] += gj
++                energy[j] += gj.flatten(1).pow(2).sum(1)
++                visible[j] += vis.float()
++            g.optimizer.zero_grad(set_to_none=True)
++        # --- statistics: U (pairwise, self terms excluded), coherence rho, mean direction
++        props = []   # per param: (eligible mask, (n,maxw,3) proposal)
++        for j, (p, lv) in enumerate(zip(params, levels)):
++            n = p.shape[0]
++            m = visible[j]
++            s2 = sums[j].flatten(1).pow(2).sum(1)
++            cross = 0.5 * (s2 - energy[j])                          # sum_{s<s'} <g_s, g_s'>
++            U = 2.0 * cross / (self.window * (self.window - 1))
++            rho = torch.zeros(n, device=p.device)
++            ok = m >= 2
++            denom = (m - 1).clamp(min=1) * energy[j]
++            rho[ok] = (2.0 * cross[ok] / denom[ok].clamp(min=1e-30))
++            elig = ok & (U > 0) & (rho >= 0) & torch.isfinite(rho) & (lv < nb)
++            gbar = sums[j] / self.window
++            gnorm = gbar.flatten(1).norm(dim=1)
++            elig &= gnorm > 0
++            direction = torch.zeros_like(gbar)
++            direction[elig] = gbar[elig] / gnorm[elig, None, None]
++            prop = -self.r * torch.sqrt(rho.clamp(0, 1))[:, None, None] * direction
++            props.append((elig, prop))
++        # --- least-tested band among non-empty ones (ties toward the higher band)
++        counts = [0] * nb
++        for j, (p, lv) in enumerate(zip(params, levels)):
++            elig = props[j][0]
++            for b in range(nb):
++                counts[b] += int((elig & (lv == b)).sum().item())
++        nonempty = [b for b in range(nb) if counts[b] > 0]
++        if not nonempty:
++            self._log(iteration, "empty", None, 0, None, None, None)
++            return
++        target = max(nonempty, key=lambda b: (-self.band_events[b], b))
++        self.band_events[target] += 1
++        cohort = []
++        for j, (p, lv) in enumerate(zip(params, levels)):
++            elig, prop = props[j]
++            cohort.append(elig & (lv == target))
++        size = sum(int(c.sum().item()) for c in cohort)
++        a, z = self.bands[target]
++        width = z - a
++        # --- checks: R then V, identical proposal, epsilon-Pareto on relative MSE / DSSIM
++        def apply(sign):
++            with torch.no_grad():
++                for j, p in enumerate(params):
++                    sel = cohort[j]
++                    if sel.any():
++                        p.data[sel, a:z, :] += sign * props[j][1][sel, :width, :]
++        def gate(obs_set):
++            base_m, base_d, prop_m, prop_d = [], [], [], []
++            with torch.no_grad():
++                for cam, gt in obs_set:
++                    img = self._render(cam)["render"].clamp(0, 1)
++                    base_m.append(psnr(img.unsqueeze(0), gt.unsqueeze(0)).mean().item()); base_d.append(1 - ssim(img, gt).item())
++                apply(+1)
++                for cam, gt in obs_set:
++                    img = self._render(cam)["render"].clamp(0, 1)
++                    prop_m.append(psnr(img.unsqueeze(0), gt.unsqueeze(0)).mean().item()); prop_d.append(1 - ssim(img, gt).item())
++                apply(-1)
++            P0, P1 = sum(base_m) / len(base_m), sum(prop_m) / len(prop_m)
++            D0, D1 = sum(base_d) / len(base_d), sum(prop_d) / len(prop_d)
++            eM = 10 ** ((P0 - P1) / 10) - 1.0
++            eD = (D1 - D0) / max(D0, 1e-12)
++            emax, emin = max(eM, eD), min(eM, eD)
++            ok = all(math.isfinite(v) for v in (eM, eD)) and (emax < -self.tau or (emin <= -self.gamma and emax <= self.eps))
++            return ok, eM, eD, P1 - P0
++        okR, eMR, eDR, dR = gate(R)
++        if not okR:
++            self._log(iteration, "refine-reject", target, size, (eMR, eDR, dR), None, None)
++            return
++        okV, eMV, eDV, dV = gate(V)
++        if not okV:
++            self._log(iteration, "verify-reject", target, size, (eMR, eDR, dR), (eMV, eDV, dV), None)
++            return
++        # --- commit: write the proposal, clear the new rows' optimizer moments
++        apply(+1)
++        with torch.no_grad():
++            for j, p in enumerate(params):
++                sel = cohort[j]
++                if not sel.any():
++                    continue
++                st = g.optimizer.state.get(p, {})
++                for key in ("exp_avg", "exp_avg_sq"):
++                    if key in st:
++                        st[key][sel, a:z, :] = 0.0
++        share, n = self.active_share()
++        self._log(iteration, "commit", target, size, (eMR, eDR, dR), (eMV, eDV, dV), (share, n))
++
++    def _next_band_grad(self, grad, lv):
++        """(n,maxw,3) gradient of each Gaussian's next band, zero-padded."""
++        n = grad.shape[0]
++        out = torch.zeros(n, self.maxw, 3, device=grad.device)
++        for b, (a, z) in enumerate(self.bands):
++            sel = lv == b
++            if sel.any():
++                out[sel, :z - a, :] = grad[sel, a:z, :]
++        return out
++
++    def _log(self, it, outcome, band, size, r, v, share):
++        rec = {"iter": it, "outcome": outcome, "band": None if band is None else band + 1, "cohort": size,
++               "R": r, "V": v, "active_share": None if share is None else share[0], "n": None if share is None else share[1],
++               "band_events": list(self.band_events)}
++        self.log.write(str(rec) + "\n"); self.log.flush()
+diff --git a/gaussian_renderer/__init__.py b/gaussian_renderer/__init__.py
+index 1fef386..4e1f8cf 100644
+--- a/gaussian_renderer/__init__.py
++++ b/gaussian_renderer/__init__.py
+@@ -85,7 +85,19 @@ def render(viewpoint_camera, pc, pipe, bg_color : torch.Tensor, timestamp=None,
+     shs = None
+     colors_precomp = None
+     if override_color is None:
+-        if pipe.convert_SHs_python:
++        if getattr(pc, 'n_time_bands', 0) > 0:
++            # 4DSH (Flash4DGS port): SH coefficients modulated by temporal cosine bands cos(pi k t / duration)
++            feats = pc.get_features(mode=mode)                                   # (N, 16 + 16 T, 3)
++            n_ang = (pc.max_sh_degree + 1) ** 2
++            coef = feats[:, :n_ang, :]
++            tt = float(timestamp) / max(float(pc.time_duration), 1e-6)
++            for k in range(1, pc.n_time_bands + 1):
++                coef = coef + feats[:, n_ang * k:n_ang * (k + 1), :] * math.cos(math.pi * k * tt)
++            dir_pp = means3D - viewpoint_camera.camera_center[None, :]
++            dir_pp_normalized = dir_pp / dir_pp.norm(dim=1, keepdim=True).clamp_min(1e-12)
++            sh2rgb = eval_sh(pc.active_sh_degree, coef.transpose(1, 2), dir_pp_normalized)
++            colors_precomp = torch.clamp_min(sh2rgb + 0.5, 0.0)
++        elif pipe.convert_SHs_python:
+             shs_view = pc.get_features(motion=mode).transpose(1, 2).view(-1, 3, (pc.max_sh_degree+1)**2)
+             dir_pp = (pc.get_xyz_at_t(timestamp, motion=mode) - viewpoint_camera.camera_center.repeat(pc.get_features(mode=mode).shape[0], 1))
+             dir_pp_normalized = dir_pp/dir_pp.norm(dim=1, keepdim=True)
+diff --git a/scene/__init__.py b/scene/__init__.py
+index dca044b..242e77a 100644
+--- a/scene/__init__.py
++++ b/scene/__init__.py
+@@ -30,6 +30,33 @@ from scene.cameras import cameraList_from_camInfosVideo2, camera_to_JSON
+ from utils.general_utils import PILtoTorch, read_opticalflow, load_depth
+ 
+ 
++def read_image(path, resolution, im_scale):
++    ImageFile.LOAD_TRUNCATED_IMAGES = True
++    return (PILtoTorch(Image.open(path), resolution)[:3, ...] / im_scale).clamp(0, 1)
++
++
++def prefetch_images(items, n_job, ahead=8):
++    """Decoded images in order, at most `ahead` beyond the one being consumed.  joblib's
++    return_as='generator' keeps dispatching whenever a worker finishes, so a whole epoch of float32
++    frames piles up in host memory when training consumes slower than two workers decode (~21 GB per
++    Technicolor epoch; an N3DV epoch of 6000 half-resolution frames would need ~100 GB)."""
++    from collections import deque
++    from concurrent.futures import ThreadPoolExecutor
++    it = iter(items)
++    with ThreadPoolExecutor(max(1, n_job)) as pool:
++        pending = deque()
++        for args in it:
++            pending.append(pool.submit(read_image, *args))
++            if len(pending) >= ahead:
++                break
++        while pending:
++            img = pending.popleft().result()
++            nxt = next(it, None)
++            if nxt is not None:
++                pending.append(pool.submit(read_image, *nxt))
++            yield img
++
++
+ def getfisheyemapper(folder, cameraname):
+     distoritonflowpath = os.path.join(folder, cameraname + "_half.npy")
+     distoritonflow = np.load(distoritonflowpath)
+@@ -165,7 +192,7 @@ class Scene:
+         if self.loaded_iter:
+             print(args.duration, gaussians.duration)
+             if os.path.exists(os.path.join(self.model_path, "chkpnt{}.pth".format(self.loaded_iter))) and not opt is None:
+-                model_args = torch.load(os.path.join(self.model_path, "chkpnt{}.pth".format(self.loaded_iter)))
++                model_args = torch.load(os.path.join(self.model_path, "chkpnt{}.pth".format(self.loaded_iter)), weights_only=False)
+                 self.gaussians.restore(model_args[0], opt)
+                 self.set_sampling_len(gaussians.duration)
+             else:
+@@ -177,6 +204,10 @@ class Scene:
+                 self.set_sampling_len(gaussians.duration)
+         else:
+             self.gaussians.create_from_pcd(scene_info.point_cloud, self.cameras_extent)
++        # 4DSH (Flash4DGS port): band count from the stored rows, basis period = window length
++        if self.gaussians._features_rest.dim() == 3:
++            self.gaussians.n_time_bands = max(0, (self.gaussians._features_rest.shape[1] - ((self.gaussians.max_sh_degree + 1) ** 2 - 1)) // 16)
++        self.gaussians.time_duration = float(args.duration) if args.duration > 0 else float(args.end_timestamp - args.start_timestamp)
+ 
+     def save(self, iteration):
+         point_cloud_path = os.path.join(self.model_path, "point_cloud/iteration_{}".format(iteration))
+@@ -196,12 +227,10 @@ class Scene:
+             if return_path:
+                 return t_cams, t_imgs
+             
+-            def im_reader(path, resolution, im_scale):
+-                ImageFile.LOAD_TRUNCATED_IMAGES = True
+-                return (PILtoTorch(Image.open(path), resolution)[:3, ...] / im_scale).clamp(0, 1)
+-                        
++            if get_img and return_as == "generator":
++                return t_cams, prefetch_images(t_imgs, n_job)
+             return  t_cams, \
+-                    Parallel(n_jobs=n_job, pre_dispatch='n_jobs', return_as=return_as, batch_size=job_batch_size, backend='loky')(delayed(im_reader)(path, resolution, im_scale) for path, resolution, im_scale in t_imgs) if get_img else None
++                    Parallel(n_jobs=n_job, pre_dispatch='n_jobs', return_as=return_as, batch_size=job_batch_size, backend='loky')(delayed(read_image)(path, resolution, im_scale) for path, resolution, im_scale in t_imgs) if get_img else None
+         else:
+             t_cams = list(compress(self.train_cameras[scale], self.samplelist))
+             if return_path:
+@@ -240,13 +269,10 @@ class Scene:
+             if return_path:
+                 return t_cams, t_imgs
+             
+-            # # TODO prefeching generator
+-            def im_reader(path, resolution, im_scale):
+-                ImageFile.LOAD_TRUNCATED_IMAGES = True
+-                return (PILtoTorch(Image.open(path), resolution)[:3, ...] / im_scale).clamp(0, 1)
+-
++            if get_img and return_as == "generator":
++                return t_cams, prefetch_images(t_imgs, n_job)
+             return  t_cams, \
+-                    Parallel(n_jobs=n_job, pre_dispatch='n_jobs', return_as=return_as, batch_size=job_batch_size, backend='loky')(delayed(im_reader)(path, resolution, im_scale) for path, resolution, im_scale in t_imgs) if get_img else None
++                    Parallel(n_jobs=n_job, pre_dispatch='n_jobs', return_as=return_as, batch_size=job_batch_size, backend='loky')(delayed(read_image)(path, resolution, im_scale) for path, resolution, im_scale in t_imgs) if get_img else None
+         else:
+             t_cams = list(compress(self.test_cameras[scale], self.test_samplelist))
+             if return_path:
+diff --git a/scene/c_gaussian_model.py b/scene/c_gaussian_model.py
+index 5cf7dfb..e7b4240 100644
+--- a/scene/c_gaussian_model.py
++++ b/scene/c_gaussian_model.py
+@@ -46,6 +46,8 @@ class CGaussianModel:
+     def __init__(self, sh_degree : int, duration : int, interval : int, time_pad : int = 1, interp_type='linear', rot_interp_type='slerp', time_pad_type=0, var_pad=3, kernel_size=0.1, **kwargs):
+         self.active_sh_degree = 0
+         self.max_sh_degree = sh_degree  
++        self.n_time_bands = 0      # 4DSH (Flash4DGS port): temporal cosine bands, 16 rows each, appended to _features_rest
++        self.time_duration = 1.0   # window length of the temporal basis cos(pi k t / duration)
+         self._xyz = torch.empty(0).cuda()
+         self._features_dc = torch.empty(0).cuda()
+         self._features_rest = torch.empty(0).cuda()
+@@ -386,7 +388,7 @@ class CGaussianModel:
+         self.spatial_lr_scale = spatial_lr_scale
+         fused_point_cloud = torch.tensor(np.asarray(pcd.points)).float().cuda()
+         fused_color = RGB2SH(torch.tensor(np.asarray(pcd.colors)).float().cuda())
+-        features = torch.zeros((fused_color.shape[0], 3, (self.max_sh_degree + 1) ** 2)).float().cuda()
++        features = torch.zeros((fused_color.shape[0], 3, (self.max_sh_degree + 1) ** 2 + 16 * self.n_time_bands)).float().cuda()
+         features[:, :3, 0 ] = fused_color
+         features[:, 3:, 1:] = 0.0 # why?
+ 
+@@ -572,12 +574,13 @@ class CGaussianModel:
+ 
+         extra_f_names = [p.name for p in plydata.elements[0].properties if p.name.startswith("f_rest_")]
+         extra_f_names = sorted(extra_f_names, key = lambda x: int(x.split('_')[-1]))
+-        assert len(extra_f_names)==3*(self.max_sh_degree + 1) ** 2 - 3
++        n_rest = len(extra_f_names) // 3   # 15 angular rows (+ 16 per temporal band)
++        self.n_time_bands = max(0, (n_rest - ((self.max_sh_degree + 1) ** 2 - 1)) // 16)
+         features_extra = np.zeros((xyz.shape[0], len(extra_f_names)))
+         for idx, attr_name in enumerate(extra_f_names):
+             features_extra[:, idx] = np.asarray(plydata.elements[0][attr_name])
+         # Reshape (P,F*SH_coeffs) to (P, F, SH_coeffs except DC)
+-        features_extra = features_extra.reshape((features_extra.shape[0], 3, (self.max_sh_degree + 1) ** 2 - 1))
++        features_extra = features_extra.reshape((features_extra.shape[0], 3, n_rest))
+ 
+         scale_names = [p.name for p in plydata.elements[0].properties if p.name.startswith("scale_")]
+         scale_names = sorted(scale_names, key = lambda x: int(x.split('_')[-1]))
+@@ -617,12 +620,12 @@ class CGaussianModel:
+         
+         motion_f_rest_names = [p.name for p in plydata_dynamic.elements[0].properties if p.name.startswith("motion_f_rest_")]
+         motion_f_rest_names = sorted(motion_f_rest_names, key = lambda x: int(x.split('_')[-1]))
+-        assert len(motion_f_rest_names)==3*(self.max_sh_degree + 1) ** 2 - 3
++        n_rest_m = len(motion_f_rest_names) // 3
+         motion_features_extra = np.zeros((num_points, len(motion_f_rest_names)))
+         for idx, attr_name in enumerate(motion_f_rest_names):
+             motion_features_extra[:, idx] = np.asarray(plydata_dynamic.elements[0][attr_name])
+         # Reshape (P,F*SH_coeffs) to (P, F, SH_coeffs except DC)
+-        motion_features_extra = motion_features_extra.reshape((motion_features_extra.shape[0], 3, (self.max_sh_degree + 1) ** 2 - 1))
++        motion_features_extra = motion_features_extra.reshape((motion_features_extra.shape[0], 3, n_rest_m))
+         
+         motion_scale_names = [p.name for p in plydata_dynamic.elements[0].properties if p.name.startswith("motion_scale_")]
+         motion_scale_names = sorted(motion_scale_names, key = lambda x: int(x.split('_')[-1]))
+diff --git a/submodules/diff_gaussian_rasterization_df/cuda_rasterizer/rasterizer_impl.h b/submodules/diff_gaussian_rasterization_df/cuda_rasterizer/rasterizer_impl.h
+index bc3f0ec..a6a1d67 100644
+--- a/submodules/diff_gaussian_rasterization_df/cuda_rasterizer/rasterizer_impl.h
++++ b/submodules/diff_gaussian_rasterization_df/cuda_rasterizer/rasterizer_impl.h
+@@ -13,6 +13,7 @@
+ 
+ #include <iostream>
+ #include <vector>
++#include <cstdint>
+ #include "rasterizer.h"
+ #include <cuda_runtime_api.h>
+ 
+diff --git a/train.py b/train.py
+index 716461c..f6320a2 100644
+--- a/train.py
++++ b/train.py
+@@ -61,7 +61,7 @@ def training(dataset, opt, pipe, testing_iterations, saving_iterations, checkpoi
+         cfg_log_f.write(str(Namespace(**vars(args))))
+ 
+     if checkpoint:
+-        (model_params, first_iter) = torch.load(checkpoint)
++        (model_params, first_iter) = torch.load(checkpoint, weights_only=False)
+         gaussians.restore(model_params, opt)
+ 
+     bg_color = [1, 1, 1] if dataset.white_background else [0, 0, 0]
+diff --git a/train_flash4dgs.py b/train_flash4dgs.py
+new file mode 100644
+index 0000000..563ea19
+--- /dev/null
++++ b/train_flash4dgs.py
+@@ -0,0 +1,458 @@
++#
++# Copyright (C) 2023, Inria
++# GRAPHDECO research group, https://team.inria.fr/graphdeco
++# All rights reserved.
++#
++# This software is free for non-commercial, research and evaluation use 
++# under the terms of the LICENSE.md file.
++#
++# For inquiries contact  george.drettakis@inria.fr
++#
++
++import os
++import json
++import sys
++import uuid
++import math
++from random import randint
++import gc
++
++import torch
++from tqdm import tqdm
++from PIL import Image
++import joblib
++
++from gaussian_renderer import render, network_gui
++from flash4dgs_ex4dgs import Flash4DGSAllocator
++from scene import Scene, getmodel, read_image
++from utils.image_utils import psnr
++from utils.loss_utils import l1_loss, ssim
++from utils.general_utils import safe_state, PILtoTorch
++from argparse import ArgumentParser, Namespace
++from arguments import ModelParams, PipelineParams, OptimizationParams
++
++try:
++    from torch.utils.tensorboard import SummaryWriter
++    TENSORBOARD_FOUND = True
++except ImportError:
++    TENSORBOARD_FOUND = False
++TENSORBOARD_FOUND = False
++torch.set_default_dtype(torch.float32)
++
++
++def training(dataset, opt, pipe, testing_iterations, saving_iterations, checkpoint_iterations, checkpoint, debug_from, args):
++    first_iter = 0
++    tb_writer = prepare_output_and_logger(args)
++    GaussianModel = getmodel(dataset.model) # gmodel, gmodelrgbonly
++    gaussians = GaussianModel(dataset.sh_degree, dataset.start_duration, dataset.time_interval, dataset.time_pad, 
++                              interp_type=dataset.interp_type, rot_interp_type=dataset.rot_interp_type, 
++                              time_pad_type=dataset.time_pad_type, var_pad=dataset.var_pad, kernel_size=dataset.kernel_size)
++    gaussians.n_time_bands = int(getattr(args, 'tsh', 0))   # 4DSH temporal bands (Flash4DGS port)
++    scene = Scene(dataset, gaussians, use_timepad=True)
++    gaussians.training_setup(opt)
++    occam = None
++    if getattr(args, 'verified_growth', False):
++        gaussians.active_sh_degree = gaussians.max_sh_degree   # every row must produce a zero-point gradient
++        occam = Flash4DGSAllocator(gaussians, scene, render, pipe, dataset.near, dataset.far, args,
++                               os.path.join(scene.model_path, 'flash4dgs_trace.txt'))
++        print('[Flash4DGS] allocator on: every', occam.every, 'iterations from', occam.start, 'to', occam.end)
++    args.duration = dataset.duration
++    
++    args.save_iterations.append(args.iterations)
++    # args.test_iterations.append(args.iterations)
++    args.checkpoint_iterations.append(args.iterations)
++    saving_iterations = args.save_iterations
++    # testing_iterations = args.test_iterations
++    checkpoint_iterations = args.checkpoint_iterations
++        
++    with open(os.path.join(args.model_path, "cfg_args"), 'w') as cfg_log_f:
++        cfg_log_f.write(str(Namespace(**vars(args))))
++
++    if checkpoint:
++        (model_params, first_iter) = torch.load(checkpoint, weights_only=False)
++        gaussians.restore(model_params, opt)
++
++    bg_color = [1, 1, 1] if dataset.white_background else [0, 0, 0]
++    background = torch.tensor(bg_color, dtype=torch.float32, device="cuda")
++
++    iter_start = torch.cuda.Event(enable_timing = True)
++    iter_end = torch.cuda.Event(enable_timing = True)
++
++    # variables for progressive training
++    scene.set_sampling_len(dataset.start_duration, sample_every=dataset.sample_every)
++    expanded = gaussians.expand_duration(dataset.start_duration)
++    
++    sample_len = dataset.start_duration
++    g_sample_len = dataset.start_duration
++
++    mark_extract = False
++    need_extract = True
++    mark_last = False
++    viewpoint_stack = None
++    prune_inv = False
++    train_images = None
++    e_count = args.extract_every
++    
++    ema_loss_for_log = 0.0
++    progress_bar = tqdm(range(first_iter, opt.iterations), desc="Training progress")
++    first_iter += 1
++    
++    for iteration in range(first_iter, opt.iterations + 1):        
++        if network_gui.conn == None:
++            network_gui.try_connect()
++        while network_gui.conn != None:
++            try:
++                net_image_bytes = None
++                custom_cam, do_training, pipe.convert_SHs_python, pipe.compute_cov3D_python, keep_alive, scaling_modifer = network_gui.receive()
++                if custom_cam != None:
++                    net_image = render(custom_cam, gaussians, pipe, background, scaling_modifer, far=dataset.far)["render"]
++                    net_image_bytes = memoryview((torch.clamp(net_image, min=0, max=1.0) * 255).byte().permute(1, 2, 0).contiguous().cpu().numpy())
++                network_gui.send(net_image_bytes, dataset.source_path)
++                if do_training and ((iteration < int(opt.iterations)) or not keep_alive):
++                    break
++            except Exception as e:
++                network_gui.conn = None
++
++        iter_start.record()
++
++        gaussians.update_learning_rate(iteration)
++        if occam is not None:
++            occam.maybe_event(iteration)
++
++        # Every 1000 its we increase the levels of SH up to a maximum degree
++        if iteration % 1000 == 0:
++            gaussians.oneupSHdegree()
++
++        # Pick a random Camera
++        if not viewpoint_stack:
++            viewpoint_stack, train_images = scene.getTrainCameras(return_as='generator', shuffle=True)
++            viewpoint_stack = viewpoint_stack.copy()
++                        
++            if iteration > opt.prune_invisible_interval:
++                prune_inv = True
++            
++        viewpoint_cam = viewpoint_stack.pop(0)
++        gt_image = next(train_images).cuda()
++        
++        if mark_last:
++            if viewpoint_cam.timestamp >= scene.sample_len - gaussians.interval:
++                mark_extract = True
++                mark_last = False
++
++        # Render
++        if (iteration - 1) == debug_from:
++            pipe.debug = True
++
++        bg = torch.rand((3), device="cuda") if opt.random_background else background
++
++        render_pkg = render(viewpoint_cam, gaussians, pipe, bg, near=dataset.near, far=dataset.far)
++        image, viewspace_point_tensor, viewspace_point_error_tensor, visibility_filter, radii, depth, flow, acc, idxs = \
++            render_pkg["render"], render_pkg["viewspace_points"], render_pkg["viewspace_l1points"], render_pkg["visibility_filter"], \
++            render_pkg["radii"], render_pkg["depth"], render_pkg["opticalflow"], render_pkg["acc"], render_pkg["dominent_idxs"]
++
++        # Loss
++        Ll1 = l1_loss(image, gt_image)
++        loss = (1.0 - opt.lambda_dssim) * Ll1 + opt.lambda_dssim * (1.0 - ssim(image, gt_image))
++        
++        # backtrack register
++        if opt.l1_accum:
++            l1_errors = (image - gt_image).abs().mean(dim=0)
++            ssim_errors = ssim(image, gt_image, reduce=False).mean(dim=0)
++            hook_tensor = torch.stack([acc[0], l1_errors, ssim_errors])
++            flow_h = flow.register_hook(lambda grad: hook_tensor)
++            loss += flow.mean() * 0
++                
++        # Regularization
++        if opt.static_reg > 0 and iteration > opt.progressive_growing_steps + opt.make_dynamic_interval:
++            loss += opt.static_reg * torch.log(gaussians._xyz_disp.norm(dim=-1)+0.001).mean()
++
++        if opt.motion_reg > 0 and iteration > opt.progressive_growing_steps * opt.extract_every + opt.make_dynamic_interval and gaussians._xyz_motion.shape[0] > 0:
++            diff1 = (gaussians._xyz_motion[:, :1] - gaussians._xyz_motion[:, 1:])
++            loss += opt.motion_reg * diff1.norm(dim=-1).mean()
++            
++        if opt.rot_reg > 0 and iteration > opt.progressive_growing_steps * opt.extract_every + opt.make_dynamic_interval and gaussians._xyz_motion.shape[0] > 0:
++            r1 = gaussians._rotation_motion[:, 1:] 
++            r2 = gaussians._rotation_motion[:, :-1]
++            
++            r_i = 1 - (r1 * r2).sum(dim=-1) / r1.norm(dim=-1).clamp_min(1e-6) / r2.norm(dim=-1).clamp_min(1e-6)
++            loss += opt.rot_reg * r_i.mean()
++            
++        loss.backward()
++        
++        if opt.l1_accum:
++            flow_h.remove()
++        
++        iter_end.record()
++
++        gaussians.mark_error(loss.item(), viewpoint_cam.timestamp)
++
++        with torch.no_grad():
++            # Progress bar
++            ema_loss_for_log = loss.item()
++            psnr_log = psnr(image.unsqueeze(0), gt_image.unsqueeze(0)).mean().item()
++            if iteration % 10 == 0:
++                progress_bar.set_postfix({"PSNR": f"{psnr_log:.{2}f}", "Loss": f"{ema_loss_for_log:.{6}f}"})
++                progress_bar.update(10)
++            if iteration == opt.iterations:
++                progress_bar.close()
++
++            # Log and save
++            training_report(tb_writer, iteration, Ll1, loss, l1_loss, iter_start.elapsed_time(iter_end), testing_iterations, scene, (pipe, background), dataset.near, dataset.far)
++            if (iteration in saving_iterations):
++                print("\n[ITER {}] Saving Gaussians".format(iteration))
++                scene.save(iteration)
++                if occam is not None:
++                    share, n_pts = occam.active_share()
++                    print('\n[Flash4DGS] iteration', iteration, 'active optional rows %.2f%% over %d Gaussians' % (100 * share, n_pts))
++                    open(os.path.join(scene.model_path, 'flash4dgs_share_%d.txt' % iteration), 'w').write('%f %d\n' % (share, n_pts))
++
++            if (iteration in checkpoint_iterations):
++                print("\n[ITER {}] Saving Checkpoint".format(iteration))
++                torch.save((gaussians.capture(), iteration), scene.model_path + "/chkpnt" + str(iteration) + ".pth")
++
++            if opt.l1_accum:
++                gaussians.mark_prune_stats(radii, viewspace_point_error_tensor)
++            
++            # Densification
++            if iteration < opt.densify_until_iter:
++                static_num = gaussians._xyz.shape[0]
++                static_vis_filter = visibility_filter[:static_num]
++                static_radii = radii[:static_num]
++                dynamic_vis_filter = visibility_filter[static_num:]
++                dynamic_radii = radii[static_num:]
++                
++                gaussians.max_radii2D[static_vis_filter] = torch.max(gaussians.max_radii2D[static_vis_filter], static_radii[static_vis_filter])
++                gaussians.motion_max_radii2D[dynamic_vis_filter] = torch.max(gaussians.motion_max_radii2D[dynamic_vis_filter], dynamic_radii[dynamic_vis_filter])
++                gaussians.add_densification_stats(viewspace_point_tensor, static_vis_filter, dynamic_vis_filter, static_num)
++
++                if opt.l1_accum:
++                    gaussians.add_l1_ssim_stats(viewspace_point_error_tensor, static_vis_filter, dynamic_vis_filter, static_num, viewpoint_cam.timestamp)
++                    
++                if iteration > opt.densify_from_iter and iteration % opt.densification_interval == 0:
++                    size_threshold, dynamic_size_threshold = None, None
++                    s_max_ssim = opt.s_max_ssim  if iteration > opt.error_base_prune_steps and iteration % (opt.densification_interval * opt.ssim_prune_every) == 0 else 0
++                    s_l1_thres = opt.s_l1_thres if iteration > opt.error_base_prune_steps and iteration % (opt.densification_interval * opt.l1_prune_every) == 0 else 100
++                    
++                    d_max_ssim = opt.d_max_ssim  if iteration > opt.error_base_prune_steps and iteration % (opt.densification_interval * opt.ssim_prune_every) == 0 else 0
++                    d_l1_thres = opt.d_l1_thres if iteration > opt.error_base_prune_steps and iteration % (opt.densification_interval * opt.l1_prune_every) == 0 else 100
++                    gaussians.densify_and_prune(opt.densify_grad_threshold, 
++                                                opt.densify_dgrad_threshold, 
++                                                0.01, 0.01, scene.cameras_extent, size_threshold, dynamic_size_threshold,
++                                                s_max_ssim=s_max_ssim, s_l1_thres=s_l1_thres, d_max_ssim=d_max_ssim, d_l1_thres=d_l1_thres)
++                elif iteration > opt.extract_from_iter and iteration % opt.extracton_interval == 0:
++                    static_num = gaussians._xyz.shape[0]
++                    candidate = gaussians.get_errorneous_timestamp()
++                    if not candidate is None:
++                        gaussians.extract_dynamic_points_from_static(torch.tensor(viewpoint_cam.T).unsqueeze(0), candidate, static_vis_filter, scene.cameras_extent, percentile=opt.extract_percentile, max_dur=sample_len)
++            if iteration % (opt.densification_interval*4) == 0 and iteration < opt.densify_until_iter - 3000:
++                gaussians.adjust_temp_opa(max_dur=sample_len)
++
++            # if prune_inv and iteration < opt.iterations - 5000:
++            if prune_inv and iteration < opt.iterations and iteration > 3000:
++                gaussians.prune_invisible()
++                if opt.l1_accum:
++                    gaussians.prune_small()
++                prune_inv = False
++                
++            # Optimizer step
++            if iteration < opt.iterations:
++                # prevent nan grad of dynamic opacity
++                if gaussians._opacity_duration_var.shape[0] != 0:
++                    if not gaussians._opacity_duration_var.grad is None:
++                        gaussians._opacity_duration_var.grad = gaussians._opacity_duration_var.grad.nan_to_num()
++                        
++                if occam is not None:
++                    occam.mask_grads()
++                gaussians.optimizer.step()
++                gaussians.optimizer.zero_grad(set_to_none=True)
++                
++                gaussians.prune_nan_points()
++                
++                torch.cuda.empty_cache()
++                
++            if iteration > opt.extract_from_iter and (iteration % opt.progressive_growing_steps == opt.make_dynamic_interval) and need_extract :
++                mark_last = True
++                need_extract = False
++                
++            # increase duration
++            if iteration > opt.extract_from_iter and iteration % opt.progressive_growing_steps == 0 and iteration > opt.progressive_growing_steps and ~need_extract:
++                sample_len = min(dataset.duration + gaussians.time_shift, int(dataset.time_interval * dataset.progressive_step) + scene.sample_len)
++
++                scene.set_sampling_len(sample_len, sample_every=dataset.sample_every)
++                g_sample_len = min(dataset.duration + gaussians.time_shift, sample_len)
++                expanded = gaussians.expand_duration(g_sample_len)
++                
++                if expanded:
++                    e_count += 1
++                    if e_count >= opt.extract_every:
++                        mark_last = True
++                        need_extract = True
++                        e_count = 0
++
++            # create dynamic points from static points
++            if mark_extract:
++                static_num = gaussians._xyz.shape[0]
++                static_vis_filter = visibility_filter[:static_num]
++                gaussians.extract_dynamic_points_from_static(torch.tensor(viewpoint_cam.T).unsqueeze(0), viewpoint_cam.timestamp, 
++                                                             static_vis_filter, scene.cameras_extent, percentile=opt.extract_percentile, max_dur=sample_len)
++                mark_extract = False
++
++
++def prepare_output_and_logger(args):    
++    if not args.model_path:
++        if os.getenv('OAR_JOB_ID'):
++            unique_str=os.getenv('OAR_JOB_ID')
++        else:
++            unique_str = str(uuid.uuid4())
++        args.model_path = os.path.join("./output/", unique_str[0:10])
++        
++    # Set up output folder
++    print("Output folder: {}".format(args.model_path))
++    os.makedirs(args.model_path, exist_ok = True)
++    
++    # Create Tensorboard writer
++    tb_writer = None
++    if TENSORBOARD_FOUND:
++        tb_writer = SummaryWriter(args.model_path)
++    else:
++        print("Tensorboard not available: not logging progress")
++    return tb_writer
++
++
++def training_report(tb_writer, iteration, Ll1, loss, l1_loss, elapsed, testing_iterations, scene : Scene, renderArgs, near, far):
++    if tb_writer:
++        tb_writer.add_scalar('train_loss_patches/l1_loss', Ll1.item(), iteration)
++        tb_writer.add_scalar('train_loss_patches/total_loss', loss.item(), iteration)
++        tb_writer.add_scalar('iter_time', elapsed, iteration)
++        
++    # Report test and samples of training set
++    if iteration in testing_iterations:
++        torch.cuda.empty_cache()
++
++        
++        test_viewpoint_stack, test_images = scene.getTestCameras(shuffle=False, return_as='generator',  n_job=1)
++        test_viewpoint_stack = test_viewpoint_stack.copy()
++        
++        if scene.lazy_loader:
++            # the loop below scores 5 training views and skips the rest with next(); decode only those 5
++            # (an N3DV epoch is 6000 frames)
++            train_viewpoint_stack, train_paths = scene.getTrainCameras(shuffle=False, return_path=True)
++            sampled = {idx % len(train_viewpoint_stack) for idx in range(5, 30, 5)}
++            train_images = (read_image(*p) if k in sampled else None for k, p in enumerate(train_paths))
++        else:
++            train_viewpoint_stack, train_images = scene.getTrainCameras(shuffle=False, return_as='generator', n_job=1)
++        train_viewpoint_stack = train_viewpoint_stack.copy()
++            
++        validation_configs = ({'name': 'test', 'cameras': test_viewpoint_stack, 
++                                                'images': test_images}, 
++                              {'name': 'train', 'cameras': train_viewpoint_stack, 
++                                                 'images': train_images})
++        for config in validation_configs:
++            if config['cameras'] and len(config['cameras']) > 0:
++                l1_test = 0.0
++                psnr_test = 0.0
++                count = 0
++                
++                for idx, viewpoint in enumerate(config['cameras']):
++                    if config['name'] == 'train':
++                        sampled_idx_list = [idx % len(train_viewpoint_stack) for idx in range(5, 30, 5)]
++                        if not idx in sampled_idx_list:
++                            _ = next(config['images'])
++                            continue
++                    
++                    gt_image = next(config['images']).cuda()
++                    rend_pkg = render(viewpoint, scene.gaussians, near=near, far=far, *renderArgs)
++                    image = torch.clamp(rend_pkg["render"], 0.0, 1.0).cuda()
++                    if tb_writer and (idx < 5):
++                        tb_writer.add_images(config['name'] + "_view_{}/render".format(viewpoint.image_name), image[None], global_step=iteration)
++                        if iteration == testing_iterations[0]:
++                            tb_writer.add_images(config['name'] + "_view_{}/ground_truth".format(viewpoint.image_name), gt_image[None], global_step=iteration)
++                    l1_test += l1_loss(image, gt_image).mean().double().detach().item()
++                    psnr_test += psnr(image.unsqueeze(0), gt_image.unsqueeze(0)).mean().double().detach().item()
++                    count += 1
++                    
++                    del(rend_pkg)
++                    del(image)
++                    del(gt_image)
++                    del(viewpoint)
++                    torch.cuda.empty_cache()
++                    
++                psnr_test /= count
++                l1_test /= count
++                print("\n[ITER {}] Evaluating {}: L1 {} PSNR {}".format(iteration, config['name'], l1_test, psnr_test))
++                if tb_writer:
++                    tb_writer.add_scalar(config['name'] + '/loss_viewpoint - l1_loss', l1_test, iteration)
++                    tb_writer.add_scalar(config['name'] + '/loss_viewpoint - psnr', psnr_test, iteration)
++
++        if tb_writer:
++            tb_writer.add_histogram("scene/opacity_histogram", scene.gaussians.get_opacity, iteration)
++            tb_writer.add_histogram("scene/motion_opacity_histogram", scene.gaussians.get_motion_opacity, iteration)
++            tb_writer.add_scalar('total_points', scene.gaussians._xyz.shape[0]+scene.gaussians._xyz_motion.shape[0], iteration)
++        torch.cuda.empty_cache()
++
++
++if __name__ == "__main__":
++    # Set up command line argument parser
++    parser = ArgumentParser(description="Training script parameters")
++    lp = ModelParams(parser)
++    op = OptimizationParams(parser)
++    pp = PipelineParams(parser)
++    parser.add_argument('--ip', type=str, default="127.0.0.1")
++    parser.add_argument('--port', type=int, default=6009)
++    parser.add_argument('--debug_from', type=int, default=-1)
++    parser.add_argument('--detect_anomaly', action='store_true', default=False)
++    parser.add_argument("--test_iterations", nargs="+", type=int, default=[7000_000])
++    parser.add_argument("--save_iterations", nargs="+", type=int, default=[30_000, 40_000])
++    parser.add_argument("--quiet", action="store_true")
++    parser.add_argument("--checkpoint_iterations", nargs="+", type=int, default=[30_000, 40_000])
++    parser.add_argument("--start_checkpoint", type=str, default = None)
++    parser.add_argument("--configpath", type=str, default = "None")
++    parser.add_argument("--tsh", type=int, default=0, help="4DSH: number of temporal cosine bands (16 rows each) on the SH colour")
++    parser.add_argument("--verified_growth", "--occam", dest="verified_growth", action="store_true",
++                        help="Enable Flash4DGS verification-gated 4DSH appearance growth")
++    parser.add_argument("--alloc_every", "--occam_every", dest="alloc_every", type=int, default=80)
++    parser.add_argument("--start_iter", "--occam_start", dest="start_iter", type=int, default=500)
++    parser.add_argument("--growth_end_iter", "--occam_end", dest="growth_end_iter", type=int, default=30000)
++    parser.add_argument("--probe_views", "--occam_window", dest="probe_views", type=int, default=8)
++    parser.add_argument("--check_views", "--occam_check", dest="check_views", type=int, default=2)
++    parser.add_argument("--audit_views", "--occam_audit", dest="audit_views", type=int, default=2)
++    parser.add_argument("--proposal_radius", "--occam_radius", dest="proposal_radius", type=float, default=0.05)
++    parser.add_argument("--tau_rel", "--occam_eps", dest="tau_rel", type=float, default=1e-4)
++    parser.add_argument("--pareto_gain", "--occam_gamma", dest="pareto_gain", type=float, default=5e-4)
++    args = parser.parse_args(sys.argv[1:])
++    args.save_iterations.append(args.iterations)
++    # args.test_iterations.append(args.iterations)
++    args.checkpoint_iterations.append(args.iterations)
++
++    print("Optimizing " + args.model_path)
++
++    # Initialize system state (RNG)
++    safe_state(args.quiet)
++    
++    # incase we provide config file not directly pass to the file
++    if os.path.exists(args.configpath) and args.configpath != "None":
++        print("overload config from " + args.configpath)
++        config = json.load(open(args.configpath))
++        for k in config.keys():
++            try:
++                value = getattr(args, k) 
++                newvalue = config[k]
++                setattr(args, k, newvalue)
++            except:
++                print("failed set config: " + k)
++        print("finish load config from " + args.configpath)
++    else:
++        raise ValueError("config file not exist or not provided")
++
++    # Start GUI server, configure and run training
++    while True:
++        try:
++            network_gui.init(args.ip, args.port)
++            break
++        except:
++            args.port += 1
++    torch.autograd.set_detect_anomaly(args.detect_anomaly)
++    training(lp.extract(args), op.extract(args), pp.extract(args), args.test_iterations, args.save_iterations, args.checkpoint_iterations, args.start_checkpoint, args.debug_from, args)
++
++    # All done
++    print("\nTraining complete.")

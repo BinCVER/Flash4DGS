@@ -1,0 +1,17 @@
+__pycache__/
+*.py[cod]
+*.so
+*.pyd
+*.egg-info/
+build/
+dist/
+.venv/
+.vscode/
+.idea/
+data/
+outputs/
+checkpoints/
+tensorboard_3d/
+screenshots/
+csa_trace.jsonl
+NUL
