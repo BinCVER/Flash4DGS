@@ -1,0 +1,708 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Flash4DGS · Fast and Compact 4D Gaussian Splatting for Dynamic Scene Rendering</title>
+<meta name="description" content="Flash4DGS (ICLR 2027): Fast and Compact 4D Gaussian Splatting for Dynamic Scene Rendering — 1,841 FPS, 71 MB compact prefix storage (CPS), 6.4 min training, and 32.34 dB PSNR on Neural 3D Video.">
+<meta property="og:title" content="Flash4DGS: Fast and Compact 4D Gaussian Splatting for Dynamic Scene Rendering">
+<meta property="og:description" content="ICLR 2027 · 1,841 FPS on N3DV with 6.4% active non-DC 4DSH rows, 4.8×–10.1× smaller models, and 6.4 min training.">
+<meta property="og:url" content="https://bincver.github.io/Flash4DGS/">
+<meta property="og:image" content="https://bincver.github.io/Flash4DGS/assets/img/og.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" type="image/svg+xml" href="assets/img/icon.svg">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+<header class="masthead">
+  <a class="brand" href="#top">Flash4DGS</a>
+  <nav class="nav" aria-label="Primary sections">
+    <a href="#compare">Interactive Viewpoints</a>
+    <a href="#videos">Trajectory Gallery</a>
+    <a href="#method">Method &amp; CPS</a>
+    <a href="#speed">1,841 FPS Breakdown</a>
+    <a href="#benchmarks">Benchmarks</a>
+    <a href="#weights">Code &amp; Weights</a>
+    <a href="#citation">Citation</a>
+  </nav>
+</header>
+
+<main id="top">
+
+  <!-- ==================== HERO ==================== -->
+  <section class="wrap hero" id="overview">
+    <img class="hero-logo" src="assets/img/logo.svg" alt="Flash4DGS 4D time-slice prism and lightning splat emblem" width="210" height="168">
+    <h1>Flash4DGS</h1>
+    <p class="hero-subtitle">
+      Fast and Compact <a href="#method">4D Gaussian Splatting</a> for <a href="#compare">Dynamic Scene Rendering</a>
+    </p>
+
+    <div class="project-authors">
+      <span><a href="https://edhuang1.github.io/" target="_blank" rel="noopener">Guoxi Huang</a><sup>1,2</sup></span>
+      <span>Ge Gao<sup>1</sup></span>
+      <span>Zipeng Qi<sup>3</sup></span>
+      <span>Haoran Wang<sup>1</sup></span>
+      <span>Zeke Xie<sup>4</sup></span>
+      <span>Nantheera Anantrasirichai<sup>1</sup></span>
+    </div>
+
+    <div class="project-affiliations">
+      <span><sup>1</sup>University of Bristol</span>
+      <span><sup>2</sup>Aston University</span>
+      <span><sup>3</sup>XYZ Embodied AI</span>
+      <span><sup>4</sup>The Hong Kong University of Science and Technology (Guangzhou)</span>
+    </div>
+
+    <p class="project-roles">
+      Accepted to <a href="https://openreview.net/forum?id=peGRILBOdk" target="_blank" rel="noopener">ICLR 2027</a>
+    </p>
+
+    <div class="project-resources">
+      <a href="https://openreview.net/pdf?id=peGRILBOdk" target="_blank" rel="noopener">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H6.5A1.5 1.5 0 0 0 5 4.5v15A1.5 1.5 0 0 0 6.5 21h11a1.5 1.5 0 0 0 1.5-1.5V8zM14 3v5h5M8.5 12.5h7M8.5 16.5h7"/></svg>
+        Paper (PDF)
+      </a>
+      <a href="https://openreview.net/forum?id=peGRILBOdk" target="_blank" rel="noopener">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M10 9h2.5a2 2 0 0 1 0 4H10V9zm2.5 4L15 16"/></svg>
+        OpenReview
+      </a>
+      <!-- Uncomment once arXiv ID is announced:
+      <a href="https://arxiv.org/abs/XXXX.XXXXX" target="_blank" rel="noopener">arXiv</a>
+      -->
+      <a href="https://github.com/BinCVER/Flash4DGS" target="_blank" rel="noopener">
+        <svg class="solid" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg>
+        Code (Soon)
+      </a>
+      <a href="#weights">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 4 7.5v9L12 21l8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9"/></svg>
+        Weights (Soon)
+      </a>
+      <a href="#citation">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 8h10M7 12h10M7 16h6M4 4h16v16H4z"/></svg>
+        Citation
+      </a>
+    </div>
+
+    <p class="release-note">
+      Verification-gated 4D spherical-harmonic growth paired with <strong>Compact Prefix Storage (CPS)</strong> and a fused CUDA 4D inference rasterizer.
+    </p>
+
+    <!-- Hero Showcase Reel (.tz) -->
+    <div class="teaser">
+      <div class="tz" id="heroTz">
+        <video id="heroVideo" src="assets/video/coffee_martini.mp4" poster="assets/img/posters/coffee_martini.jpg"
+               width="1920" height="1080" muted playsinline preload="metadata"></video>
+        <div class="tz-cover" id="heroCover" role="button" tabindex="0" aria-label="Play novel-view trajectory reel">
+          <div class="tz-cover-badge">ICLR 2027 · 7-Scene Novel-View Trajectory Reel</div>
+          <div class="tz-cover-ring">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><polygon points="7,5 20,12 7,19"/></svg>
+          </div>
+          <div class="tz-cover-cap">Click to play final 7k &amp; 20k camera-ready trajectory comparisons</div>
+        </div>
+      </div>
+      <div class="transport" id="heroTransport">
+        <button class="play-btn" type="button" id="heroPlayBtn" aria-label="Play or pause hero reel">
+          <svg viewBox="0 0 24 24" id="heroPlayIcon"><polygon points="7,5 19,12 7,19"/></svg>
+        </button>
+        <div class="scrub" id="heroScrub" role="slider" aria-label="Seek hero reel">
+          <div class="scrub-track"><div class="scrub-fill" id="heroFill"></div></div>
+        </div>
+        <span id="heroTime">0:00 / 0:10</span>
+      </div>
+      <div class="tz-chapters">
+        <span>Novel-view trajectory chapters (auto-advances across all 7 scenes):</span>
+        <div class="tz-seg-group" role="group" aria-label="Hero showcase chapters">
+          <button class="tz-seg-btn" type="button" data-hero-scene="coffee_martini" aria-pressed="true">coffee_martini</button>
+          <button class="tz-seg-btn" type="button" data-hero-scene="flame_salmon" aria-pressed="false">flame_salmon</button>
+          <button class="tz-seg-btn" type="button" data-hero-scene="Theater" aria-pressed="false">Theater</button>
+          <button class="tz-seg-btn" type="button" data-hero-scene="Fabien" aria-pressed="false">Fabien</button>
+          <button class="tz-seg-btn" type="button" data-hero-scene="Birthday" aria-pressed="false">Birthday</button>
+          <button class="tz-seg-btn" type="button" data-hero-scene="Train" aria-pressed="false">Train</button>
+          <button class="tz-seg-btn" type="button" data-hero-scene="trimming" aria-pressed="false">trimming</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Hairline 4-Column KPI Band -->
+    <dl class="stat-row" aria-label="Headline Neural 3D Video metrics">
+      <div class="stat-cell">
+        <dd>1,841 FPS</dd>
+        <dt>Rendering Speed on N3DV</dt>
+        <p>4.66× 7k Uniform 4DSH · 2,377 FPS on MeetRoom</p>
+      </div>
+      <div class="stat-cell">
+        <dd>6.4%</dd>
+        <dt>Active Non-DC 4DSH Rows</dt>
+        <p>93.6% inactive rows skipped with bit-identical output</p>
+      </div>
+      <div class="stat-cell">
+        <dd>71 MB</dd>
+        <dt>Compact Prefix Storage</dt>
+        <p>4.8× smaller than 7k · 10.1× smaller than 30k Uniform</p>
+      </div>
+      <div class="stat-cell">
+        <dd>32.34 dB</dd>
+        <dt>6.4 min Training Time</dt>
+        <p>+0.86 dB over 7k Uniform · 7.6× shorter than 30k</p>
+      </div>
+    </dl>
+  </section>
+
+  <!-- ==================== INTERACTIVE SPLIT & LENS VIEWPOINTS ==================== -->
+  <section class="wrap band" id="compare">
+    <div class="section-heading">
+      <h2>Interactive Split &amp; Lens Viewpoints</h2>
+      <p>Direct novel-view trajectory comparison between Uniform 4DSH and Flash4DGS rendered from our final camera-ready checkpoints.</p>
+    </div>
+
+    <div class="stage-wrap">
+      <div class="stagebox">
+        <div class="compare" id="splitStage" style="aspect-ratio: 4 / 3;">
+          <video id="splitBase" src="assets/video/split/coffee_martini_uniform.mp4" muted loop playsinline autoplay></video>
+          <video class="over" id="splitOurs" src="assets/video/split/coffee_martini_ours.mp4" muted loop playsinline autoplay></video>
+          <span class="chip left" id="splitChipLeft">Uniform 4DSH (7k) · 369 FPS · 370 MB</span>
+          <span class="chip right" id="splitChipRight">Flash4DGS (7k) · 1,671 FPS · 81 MB</span>
+          <div class="handle">
+            <div class="knob" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><polyline points="9 7 4 12 9 17"/><polyline points="15 7 20 12 15 17"/></svg>
+            </div>
+          </div>
+          <div class="lens-ring" aria-hidden="true"></div>
+        </div>
+
+        <div class="transport">
+          <button class="play-btn" type="button" id="splitPlayBtn" aria-label="Pause comparison">
+            <svg viewBox="0 0 24 24" id="splitPlayIcon"><rect x="6" y="5" width="4" height="14"/><rect x="14" y="5" width="4" height="14"/></svg>
+          </button>
+          <div class="scrub" id="splitScrub" role="slider" aria-label="Seek trajectory">
+            <div class="scrub-track"><div class="scrub-fill" id="splitFill"></div></div>
+          </div>
+          <span id="splitTime">0:00 / 0:10</span>
+          <div class="speed-group" role="group" aria-label="Playback speed">
+            <button class="speed-btn" type="button" data-split-speed="0.5" aria-pressed="false">0.5×</button>
+            <button class="speed-btn" type="button" data-split-speed="1" aria-pressed="true">1×</button>
+          </div>
+        </div>
+      </div>
+
+      <aside class="side">
+        <div class="side-info">
+          <h3 id="splitTitle">coffee_martini</h3>
+          <p id="splitSub">Neural 3D Video · 1352×1014 · 300-frame orbit</p>
+        </div>
+
+        <div class="side-block">
+          <h4>View mode</h4>
+          <div class="segmented" role="group" aria-label="Comparison view mode">
+            <button type="button" data-view-mode="split" aria-pressed="true">Split</button>
+            <button type="button" data-view-mode="lens" aria-pressed="false">Lens</button>
+          </div>
+        </div>
+
+        <div class="side-kpi">
+          <div>
+            <strong id="splitKpiFps">4.5×</strong>
+            <span id="splitKpiFpsSub">1,671 vs. 369 FPS</span>
+          </div>
+          <div>
+            <strong id="splitKpiSize">4.6×</strong>
+            <span id="splitKpiSizeSub">81 vs. 370 MB</span>
+          </div>
+        </div>
+
+        <p class="side-note" id="splitNote">
+          Sharp specular reflections on glass bottles and liquid surfaces without view-specific color streaking, activating only 7.0% of non-DC rows.
+        </p>
+
+        <div class="side-block">
+          <h4>Cases</h4>
+          <div class="thumbs" role="group" aria-label="Select interactive scene">
+            <button class="thumb-btn" type="button" data-split-case="coffee_martini" aria-pressed="true" title="coffee_martini (N3DV)">
+              <img src="assets/img/thumbs/coffee_martini.jpg" alt="coffee_martini">
+            </button>
+            <button class="thumb-btn" type="button" data-split-case="flame_salmon" aria-pressed="false" title="flame_salmon (N3DV)">
+              <img src="assets/img/thumbs/flame_salmon.jpg" alt="flame_salmon">
+            </button>
+            <button class="thumb-btn" type="button" data-split-case="Theater" aria-pressed="false" title="Theater (Technicolor)">
+              <img src="assets/img/thumbs/Theater.jpg" alt="Theater">
+            </button>
+            <button class="thumb-btn" type="button" data-split-case="trimming" aria-pressed="false" title="trimming (MeetRoom)">
+              <img src="assets/img/thumbs/trimming.jpg" alt="trimming">
+            </button>
+          </div>
+        </div>
+      </aside>
+    </div>
+  </section>
+
+  <!-- ==================== MULTI-METHOD TRAJECTORY GALLERY ==================== -->
+  <section class="wrap band" id="videos">
+    <div class="section-heading">
+      <h2>Multi-Method Trajectory Comparisons</h2>
+      <p>Every method is rendered along the same novel-view camera trajectory inside the capture rig while scene time plays forward.</p>
+    </div>
+
+    <div class="pills" role="group" aria-label="Select multi-method video scene">
+      <button type="button" data-scene="coffee_martini" aria-pressed="true">coffee_martini<span class="pill-bench">N3DV</span></button>
+      <button type="button" data-scene="flame_salmon" aria-pressed="false">flame_salmon<span class="pill-bench">N3DV</span></button>
+      <button type="button" data-scene="Theater" aria-pressed="false">Theater<span class="pill-bench">Technicolor</span></button>
+      <button type="button" data-scene="Fabien" aria-pressed="false">Fabien<span class="pill-bench">Technicolor</span></button>
+      <button type="button" data-scene="Birthday" aria-pressed="false">Birthday<span class="pill-bench">Technicolor</span></button>
+      <button type="button" data-scene="Train" aria-pressed="false">Train<span class="pill-bench">Technicolor</span></button>
+      <button type="button" data-scene="trimming" aria-pressed="false">trimming<span class="pill-bench">MeetRoom</span></button>
+    </div>
+
+    <div class="multi-frame">
+      <video id="compVideo" src="assets/video/coffee_martini.mp4" poster="assets/img/posters/coffee_martini.jpg"
+             width="1920" height="1080" autoplay muted loop playsinline></video>
+    </div>
+
+    <div class="transport">
+      <button class="play-btn" type="button" id="compPlayBtn" aria-label="Pause multi-method video">
+        <svg viewBox="0 0 24 24" id="compPlayIcon"><rect x="6" y="5" width="4" height="14"/><rect x="14" y="5" width="4" height="14"/></svg>
+      </button>
+      <div class="scrub" id="compScrub" role="slider" aria-label="Seek multi-method video">
+        <div class="scrub-track"><div class="scrub-fill" id="compFill"></div></div>
+      </div>
+      <span id="compTime">0:00 / 0:10</span>
+      <div class="speed-group" role="group" aria-label="Multi-method playback speed">
+        <button class="speed-btn" type="button" data-comp-speed="0.5" aria-pressed="false">0.5×</button>
+        <button class="speed-btn" type="button" data-comp-speed="1" aria-pressed="true">1×</button>
+        <button class="speed-btn" type="button" data-comp-speed="2" aria-pressed="false">2×</button>
+      </div>
+    </div>
+
+    <p class="scene-note" id="compStats">
+      <strong>coffee_martini (7k, N3DV):</strong> Held-out cam00 reaches 28.84 dB PSNR at 1,671 FPS and 81 MB CPS with 7.0% active non-DC rows.
+    </p>
+  </section>
+
+  <!-- ==================== METHOD & CPS ==================== -->
+  <section class="wrap band" id="method">
+    <div class="section-heading">
+      <h2>Prefix 4DSH &amp; Verification-Gated Appearance Growth</h2>
+      <p>The memory and speed bottlenecks of explicit 4D appearance stem not from the angular–temporal basis itself, but from allocating it uniformly instead of verifying joint rendering gain.</p>
+    </div>
+
+    <div class="abstract-grid">
+      <div class="abstract-text">
+        <p>
+          Extending spherical harmonics with temporal cosine modes triples per-Gaussian appearance tables from 16 to 48 RGB rows, yet primitives contribute unequally to rendered pixels and differ in directional versus temporal variation demand. Indirect proxies—motion, visibility, or scalar residual magnitude—cannot reliably allocate parameters that couple through alpha compositing, while uniform 4DSH inflates storage and overfits view- and time-specific residuals.
+        </p>
+        <p>
+          Starting from DC-only base color, <strong>Flash4DGS</strong> partitions the 47 higher-order rows into five ordered prefix bands
+          <code>[A₁, A₂, A₃, T₁, T₂] = (3, 5, 7, 16, 16)</code> stored in <strong>Compact Prefix Storage (CPS)</strong>. Candidate bands are probed at zero coefficients, filtered and scaled by multi-view gradient agreement, and activated only when full joint rendering lowers reconstruction loss across two disjoint observation sets excluded from proposal construction—retaining a decoder-free representation that converts sparsity directly into kilohertz rendering.
+        </p>
+      </div>
+
+      <figure class="fig-block">
+        <img src="assets/img/teaser.png" alt="Teaser comparing Uniform 4DSH and Flash4DGS on Neural 3D Video">
+        <figcaption>
+          <strong>More appearance capacity is not always better.</strong>
+          Uniform 4DSH assigns the full angular–temporal basis to every Gaussian regardless of need (left). Flash4DGS activates bands only after their joint update passes rendering verification, concentrating capacity where it improves reconstruction (middle) and yielding higher quality with far smaller models, shorter training, and much faster rendering (right).
+        </figcaption>
+      </figure>
+    </div>
+
+    <div class="protocol-strip">
+      <div class="protocol-cell">
+        <div class="protocol-num">Sec. 3.2 · Probe</div>
+        <h3>Zero-Point Band Probing</h3>
+        <p>Temporary next-band coefficients <code>βᵢ⁺ = 0</code> are probed on <code>|𝒲| = 8</code> views without altering the rendered image, capturing exact transmittance-weighted (<code>w<sub>i,p</sub><sup>(s)</sup></code>) basis sensitivity.</p>
+      </div>
+      <div class="protocol-cell">
+        <div class="protocol-num">Sec. 3.3 · Agree</div>
+        <h3>Multi-View Gradient Agreement</h3>
+        <p>Normalized pairwise inner products <code>ρᵢ ∈ [−1, 1]</code> measure cross-observation directional consistency. Primitives with <code>ρᵢ &gt; 0</code> take bounded steps scaled by <code>r√ρᵢ</code> into a fixed joint proposal <code>θ<sub>𝒫</sub></code>.</p>
+      </div>
+      <div class="protocol-cell">
+        <div class="protocol-num">Sec. 3.4 · Verify</div>
+        <h3>Rendering-Verified Band Activation</h3>
+        <p>Full joint rendering evaluates <code>θ<sub>𝒫</sub></code> sequentially on disjoint sets <code>ℛ</code> and <code>𝒱</code> outside <code>𝒲</code> to guard against compositing coupling; band <em>j</em> activates only if both losses drop past <code>τ<sub>𝒟</sub> = τ<sub>rel</sub>ℒ<sub>𝒟</sub>(θ)</code>.</p>
+      </div>
+    </div>
+
+    <figure class="fig-block">
+      <img src="assets/img/method-pipeline.png" alt="Verification-gated appearance growth pipeline in Flash4DGS" loading="lazy">
+      <figcaption>
+        <strong>Verification-gated appearance growth in Flash4DGS.</strong>
+        Starting from model <em>θ</em>, we probe candidate band <em>j</em> at <code>βᵢ⁺ = 0</code> on <em>𝒲</em> without changing the rendered image. Gaussians whose gradients agree across <em>𝒲</em> (<code>ρᵢ &gt; 0</code>) form a fixed joint proposal <em>θ<sub>𝒫</sub></em>, tested by joint rendering on two disjoint sets <em>ℛ</em> and <em>𝒱</em> outside <em>𝒲</em>; band <em>j</em> is activated only if both losses drop by more than <code>τ<sub>𝒟</sub></code>.
+      </figcaption>
+    </figure>
+
+    <div class="two-up">
+      <figure class="fig-block">
+        <img src="assets/img/motivation.png" alt="Two sources of appearance redundancy in 4D Gaussian scenes" loading="lazy">
+        <figcaption>
+          <strong>Appearance needs vary across Gaussians and variation modes.</strong>
+          (1) Reducing the least-seen 30% of Gaussians to base color barely affects reconstruction quality, whereas restricting the most-seen 30% causes a large drop. (2) Angular bands improve both stable and changing regions, while temporal bands mainly improve changing ones.
+        </figcaption>
+      </figure>
+      <figure class="fig-block">
+        <img src="assets/img/4dsh-cps.png" alt="4DSH bands and per-Gaussian Compact Prefix Storage (CPS)" loading="lazy">
+        <figcaption>
+          <strong>4DSH bands and per-Gaussian storage.</strong>
+          Ordering the 47 non-DC rows into five prefix bands (<code>ℓᵢ ∈ {0..5}</code>) lets Compact Prefix Storage (CPS) retain and evaluate only DC plus active bands with zero wasted padding.
+        </figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <!-- ==================== 1,841 FPS BREAKDOWN ==================== -->
+  <section class="wrap band" id="speed">
+    <div class="section-heading">
+      <h2>Sources of the 1,841 FPS Speedup</h2>
+      <p>Co-designing a fused forward-only 4D CUDA rasterizer with narrower temporal support and Compact Prefix Storage (CPS) delivers 4.66× end-to-end acceleration.</p>
+    </div>
+
+    <figure class="fig-block">
+      <img src="assets/img/fps-breakdown.png" alt="Rendering throughput and storage breakdown on N3DV" loading="lazy">
+      <figcaption>
+        <strong>Rendering throughput and storage breakdown on N3DV.</strong>
+        (a) Cumulative throughput progression from PyTorch-sliced Uniform 4DSH to Flash4DGS.
+        (b) Single-session interleaved split on the same forward-only inference kernel separating narrower temporal support from skipping inactive 4DSH rows in CPS, with bit-identical renders and 5.5× smaller checkpoint storage.
+      </figcaption>
+    </figure>
+
+    <div class="speed-layout">
+      <div class="bar-panel">
+        <h3>Same-GPU Rendering Throughput across Benchmarks (FPS ↑)</h3>
+        <div class="bars">
+          <div class="bar-row">
+            <span class="bar-label is-ours">MeetRoom · Flash4DGS</span>
+            <div class="bar-track"><div class="bar-fill teal" style="width: 100%;"></div></div>
+            <span class="bar-val is-ours">2,377</span>
+          </div>
+          <div class="bar-row">
+            <span class="bar-label">MeetRoom · Uniform 4DSH</span>
+            <div class="bar-track"><div class="bar-fill" style="width: 23.4%;"></div></div>
+            <span class="bar-val">557</span>
+          </div>
+          <div class="bar-row">
+            <span class="bar-label is-ours">N3DV · Flash4DGS</span>
+            <div class="bar-track"><div class="bar-fill teal" style="width: 77.5%;"></div></div>
+            <span class="bar-val is-ours">1,841</span>
+          </div>
+          <div class="bar-row">
+            <span class="bar-label">N3DV · Uniform 4DSH</span>
+            <div class="bar-track"><div class="bar-fill" style="width: 16.6%;"></div></div>
+            <span class="bar-val">395</span>
+          </div>
+          <div class="bar-row">
+            <span class="bar-label is-ours">Technicolor · Flash4DGS</span>
+            <div class="bar-track"><div class="bar-fill teal" style="width: 47.7%;"></div></div>
+            <span class="bar-val is-ours">1,135</span>
+          </div>
+          <div class="bar-row">
+            <span class="bar-label">Technicolor · Uniform 4DSH</span>
+            <div class="bar-track"><div class="bar-fill" style="width: 12.5%;"></div></div>
+            <span class="bar-val">296</span>
+          </div>
+          <div class="bar-row">
+            <span class="bar-label is-ours">VRU · Flash4DGS</span>
+            <div class="bar-track"><div class="bar-fill teal" style="width: 36.8%;"></div></div>
+            <span class="bar-val is-ours">875</span>
+          </div>
+          <div class="bar-row">
+            <span class="bar-label">VRU · Uniform 4DSH</span>
+            <div class="bar-track"><div class="bar-fill" style="width: 7.8%;"></div></div>
+            <span class="bar-val">186</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="bar-panel">
+        <h3>Uncompressed Sequence Storage (MB ↓)</h3>
+        <div class="bars">
+          <div class="bar-row">
+            <span class="bar-label">N3DV · Uniform (30k)</span>
+            <div class="bar-track"><div class="bar-fill" style="width: 100%;"></div></div>
+            <span class="bar-val">714 MB</span>
+          </div>
+          <div class="bar-row">
+            <span class="bar-label">N3DV · Uniform (7k)</span>
+            <div class="bar-track"><div class="bar-fill" style="width: 47.9%;"></div></div>
+            <span class="bar-val">342 MB</span>
+          </div>
+          <div class="bar-row">
+            <span class="bar-label is-ours">N3DV · Flash4DGS</span>
+            <div class="bar-track"><div class="bar-fill amber" style="width: 9.9%;"></div></div>
+            <span class="bar-val is-ours">71 MB</span>
+          </div>
+          <div class="bar-row">
+            <span class="bar-label">MeetRoom · Uniform (7k)</span>
+            <div class="bar-track"><div class="bar-fill" style="width: 35.3%;"></div></div>
+            <span class="bar-val">252 MB</span>
+          </div>
+          <div class="bar-row">
+            <span class="bar-label is-ours">MeetRoom · Flash4DGS</span>
+            <div class="bar-track"><div class="bar-fill amber" style="width: 6.4%;"></div></div>
+            <span class="bar-val is-ours">46 MB</span>
+          </div>
+          <div class="bar-row">
+            <span class="bar-label">VRU · Uniform (10k)</span>
+            <div class="bar-track"><div class="bar-fill" style="width: 77.3%;"></div></div>
+            <span class="bar-val">552 MB</span>
+          </div>
+          <div class="bar-row">
+            <span class="bar-label is-ours">VRU · Flash4DGS</span>
+            <div class="bar-track"><div class="bar-fill amber" style="width: 12.3%;"></div></div>
+            <span class="bar-val is-ours">88 MB</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ==================== BENCHMARKS ==================== -->
+  <section class="wrap band" id="benchmarks">
+    <div class="section-heading">
+      <h2>Standardized Multi-Dataset Benchmarks</h2>
+      <p>Evaluated across 16 dynamic scenes spanning Neural 3D Video, MeetRoom, Technicolor Light-Field, and VRU Basketball, plus Ex4DGS backbone transfer, with unchanged allocator hyperparameters.</p>
+    </div>
+
+    <div class="bench-bar">
+      <div class="segmented auto-width" role="tablist" aria-label="Benchmark tables">
+        <button type="button" role="tab" data-bench-tab="n3dv" aria-pressed="true">Neural 3D Video</button>
+        <button type="button" role="tab" data-bench-tab="meetroom" aria-pressed="false">MeetRoom</button>
+        <button type="button" role="tab" data-bench-tab="technicolor" aria-pressed="false">Technicolor</button>
+        <button type="button" role="tab" data-bench-tab="vru" aria-pressed="false">VRU Basketball</button>
+        <button type="button" role="tab" data-bench-tab="transfer" aria-pressed="false">Ex4DGS Transfer</button>
+      </div>
+    </div>
+
+    <!-- N3DV -->
+    <div class="table-wrap" data-bench-panel="n3dv">
+      <table class="bench-table">
+        <thead>
+          <tr>
+            <th>Method (N3DV · 1352×1014)</th>
+            <th>PSNR ↑</th>
+            <th>DSSIM₁ ↓</th>
+            <th>DSSIM₂ ↓</th>
+            <th>LPIPS ↓</th>
+            <th>FPS ↑</th>
+            <th>Size (MB)</th>
+            <th>#GS ↓</th>
+            <th>Train ↓</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr class="group-row"><td colspan="9">Reported in the original papers</td></tr>
+          <tr><td>STG</td><td class="r3">32.05</td><td class="r2">0.026</td><td class="r1">0.014</td><td class="r2">0.044</td><td>140</td><td>200</td><td>0.22M†</td><td>5 h</td></tr>
+          <tr><td>RD4DGS-L6</td><td>29.66</td><td>0.034</td><td>—</td><td>0.069</td><td>101</td><td>11ᶜ</td><td>—</td><td>2 h</td></tr>
+          <tr><td>MEGA</td><td>31.49</td><td>0.029</td><td>0.017</td><td>0.057</td><td>77</td><td>25ᶜ</td><td>—</td><td>—</td></tr>
+          <tr class="group-row"><td colspan="9">Standardized evaluation</td></tr>
+          <tr><td>4DGaussians*</td><td>31.59</td><td>0.033</td><td>0.017</td><td>0.056</td><td>110</td><td>41</td><td>0.12M</td><td>34 m</td></tr>
+          <tr><td>E-D3DGS*</td><td>32.04‡</td><td class="r1">0.024‡</td><td>—</td><td>—</td><td>74</td><td>35‡</td><td>—</td><td>1.9 h‡</td></tr>
+          <tr><td>Swift4D*</td><td class="r2">32.19</td><td>0.030</td><td class="r2">0.015</td><td class="r1">0.043</td><td>100</td><td>146</td><td>0.31M</td><td class="r3">29 m</td></tr>
+          <tr><td>4DGS*</td><td>30.15</td><td>0.031</td><td>0.017</td><td>0.049</td><td>81</td><td>2315</td><td>3.51M</td><td>5.1 h</td></tr>
+          <tr><td>Ex4DGS*</td><td>31.53</td><td>0.034</td><td>0.018</td><td>0.060</td><td>82</td><td>121</td><td>0.27M</td><td>0.6 h‡</td></tr>
+          <tr><td>Mango-GS*</td><td>28.55</td><td>0.051</td><td>0.030</td><td>0.077</td><td>79</td><td>113</td><td>0.37M</td><td>—</td></tr>
+          <tr class="group-row"><td colspan="9">4DGS backbone (FastGS rasterizer)</td></tr>
+          <tr><td>Uniform 4DSH (30k)</td><td>31.68</td><td>0.033</td><td>0.018</td><td>0.047</td><td class="r3">312</td><td>714</td><td>1.11M</td><td>49 m</td></tr>
+          <tr><td>Uniform 4DSH (7k)</td><td>31.48</td><td>0.031</td><td class="r3">0.016</td><td>0.049</td><td class="r2">395</td><td>342</td><td>0.53M</td><td class="r1">5.9 m</td></tr>
+          <tr class="ours-row"><td>Flash4DGS (7k, Ours · 6.4% active rows)</td><td class="r1">32.34</td><td class="r3">0.028</td><td class="r2">0.015</td><td class="r3">0.046</td><td class="r1">1841</td><td>71</td><td>0.60M</td><td class="r2">6.4 m</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <!-- MeetRoom -->
+    <div class="table-wrap" data-bench-panel="meetroom" hidden>
+      <table class="bench-table">
+        <thead>
+          <tr>
+            <th>Method (MeetRoom · 1280×720 · Standardized)</th>
+            <th>PSNR ↑</th>
+            <th>DSSIM₁ ↓</th>
+            <th>DSSIM₂ ↓</th>
+            <th>LPIPS ↓</th>
+            <th>FPS ↑</th>
+            <th>Size (MB)</th>
+            <th>#GS ↓</th>
+            <th>Train ↓</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr><td>3DGStream*</td><td>30.50</td><td>0.033</td><td>0.016</td><td>0.050</td><td>278</td><td>1261</td><td>0.19M†</td><td>34 m</td></tr>
+          <tr><td>QUEEN-s*</td><td>30.65</td><td class="r3">0.028</td><td class="r2">0.013</td><td>0.049</td><td class="r3">526</td><td>181ᶜ</td><td>0.23M†</td><td>23 m</td></tr>
+          <tr><td>Swift4D*</td><td class="r3">31.09</td><td class="r3">0.028</td><td class="r3">0.014</td><td class="r2">0.043</td><td>128</td><td>55</td><td>0.17M</td><td class="r3">17 m</td></tr>
+          <tr><td>Uniform 4DSH (7k)</td><td class="r2">31.55</td><td class="r2">0.027</td><td class="r2">0.013</td><td class="r3">0.044</td><td class="r2">557</td><td>252</td><td>0.39M</td><td class="r1">4.1 m</td></tr>
+          <tr class="ours-row"><td>Flash4DGS (7k, Ours · 3.8% active rows)</td><td class="r1">32.32</td><td class="r1">0.026</td><td class="r1">0.012</td><td class="r1">0.042</td><td class="r1">2377</td><td>46</td><td>0.46M</td><td class="r2">4.5 m</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <!-- Technicolor -->
+    <div class="table-wrap" data-bench-panel="technicolor" hidden>
+      <table class="bench-table">
+        <thead>
+          <tr>
+            <th>Method (Technicolor · 2048×1088 · Standardized)</th>
+            <th>PSNR ↑</th>
+            <th>DSSIM₁ ↓</th>
+            <th>DSSIM₂ ↓</th>
+            <th>LPIPS ↓</th>
+            <th>FPS ↑</th>
+            <th>Size (MB)</th>
+            <th>#GS ↓</th>
+            <th>Train ↓</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr><td>STG*</td><td>33.49</td><td class="r2">0.041</td><td>—</td><td>0.085</td><td class="r3">203</td><td>59</td><td>0.39M</td><td class="r3">59 m</td></tr>
+          <tr><td>CEM-4DGS*</td><td class="r2">34.04</td><td class="r1">0.040</td><td class="r1">0.018</td><td class="r3">0.081</td><td>49</td><td>185</td><td>0.57M</td><td>3.8 h</td></tr>
+          <tr><td>RD4DGS-L6*</td><td>32.10</td><td>—</td><td>—</td><td>0.101</td><td>153</td><td>20ᶜ</td><td>0.53M</td><td>3.0 h</td></tr>
+          <tr><td>Ex4DGS*</td><td>33.58</td><td class="r3">0.042</td><td class="r2">0.019</td><td>0.085</td><td>124</td><td>165</td><td>0.45M</td><td>2.3 h</td></tr>
+          <tr><td>4D Scaffold-GS*</td><td class="r1">34.05</td><td>—</td><td>—</td><td class="r1">0.069</td><td>40</td><td>385</td><td>1.15M†</td><td>3.5 h</td></tr>
+          <tr><td>Uniform 4DSH (15k)</td><td>32.71</td><td>0.048</td><td>0.025</td><td>0.086</td><td class="r2">296</td><td>399</td><td>0.62M</td><td class="r1">18.1 m</td></tr>
+          <tr class="ours-row"><td>Flash4DGS (20k, Ours · 24.2% active rows)</td><td class="r3">33.79</td><td class="r1">0.040</td><td class="r2">0.019</td><td class="r2">0.072</td><td class="r1">1135</td><td>211</td><td>0.93M</td><td class="r2">28.4 m</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <!-- VRU -->
+    <div class="table-wrap" data-bench-panel="vru" hidden>
+      <table class="bench-table">
+        <thead>
+          <tr>
+            <th>Method (VRU Basketball · 1920×1080 · 34-Camera Arc)</th>
+            <th>PSNR ↑</th>
+            <th>DSSIM₁ ↓</th>
+            <th>DSSIM₂ ↓</th>
+            <th>LPIPS ↓</th>
+            <th>FPS ↑</th>
+            <th>Size (MB)</th>
+            <th>#GS ↓</th>
+            <th>Train ↓</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr><td>Uniform 4DSH (10k)</td><td>28.96</td><td class="r1">0.040</td><td class="r1">0.021</td><td class="r1">0.062</td><td>186</td><td>552</td><td>0.86M</td><td>11.8 m</td></tr>
+          <tr class="ours-row"><td>Flash4DGS (7k, Ours · 7.6% active rows)</td><td class="r1">29.18</td><td>0.043</td><td>0.023</td><td>0.080</td><td class="r1">875</td><td class="r1">88</td><td class="r1">0.71M</td><td class="r1">8.3 m</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <!-- Ex4DGS Transfer -->
+    <div class="table-wrap" data-bench-panel="transfer" hidden>
+      <table class="bench-table">
+        <thead>
+          <tr>
+            <th>Backbone &amp; Appearance Variant (Technicolor · 5 Scenes)</th>
+            <th>PSNR ↑</th>
+            <th>FPS ↑</th>
+            <th>Size (MB) ↓</th>
+            <th>Train (min) ↓</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr class="group-row"><td colspan="5">Ex4DGS backbone (keyframe motion + static/dynamic split)</td></tr>
+          <tr><td>Ex4DGS (base, time-invariant SH)</td><td>33.58</td><td>124</td><td>165</td><td class="r1">136</td></tr>
+          <tr><td>Ex4DGS + Uniform 4DSH</td><td>33.72</td><td>95</td><td>358</td><td>142</td></tr>
+          <tr class="ours-row"><td>Ex4DGS + Flash4DGS (Ours)</td><td class="r1">33.75</td><td class="r1">168</td><td class="r1">152</td><td>138</td></tr>
+          <tr class="group-row"><td colspan="5">4DGS backbone (native 4D Gaussian primitives)</td></tr>
+          <tr><td>Uniform 4DSH (15k)</td><td>32.71</td><td>296</td><td>399</td><td class="r1">18</td></tr>
+          <tr class="ours-row"><td>Flash4DGS (20k, Ours)</td><td class="r1">33.79</td><td class="r1">1135</td><td class="r1">211</td><td>28</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="table-legend">
+      <span><i class="swatch" style="background: var(--rank1);"></i>1st</span>
+      <span><i class="swatch" style="background: var(--rank2);"></i>2nd</span>
+      <span><i class="swatch" style="background: var(--rank3);"></i>3rd</span>
+      <span>* Official code or released checkpoints evaluated under identical data preparation on a single RTX 4090 · ᶜ Compressed storage</span>
+    </div>
+
+    <figure class="fig-block" style="margin-top: 28px;">
+      <img src="assets/img/tradeoff-benchmarks.png" alt="Quality vs training time and FPS across N3DV, MeetRoom, and Technicolor" loading="lazy">
+      <figcaption>
+        <strong>Quality–efficiency trade-off on N3DV, MeetRoom, and Technicolor.</strong>
+        Standardized evaluations with measured training times; bubble area is proportional to rendering FPS and upper-left indicates higher PSNR in shorter training time.
+      </figcaption>
+    </figure>
+  </section>
+
+  <!-- ==================== CODE & PRETRAINED WEIGHTS ==================== -->
+  <section class="wrap band" id="weights">
+    <div class="section-heading">
+      <h2>Code &amp; Pretrained Checkpoints</h2>
+      <p>Source code (including our verification-gated 4DSH allocator and fused CUDA 4D CPS rasterizer) and all 16 pretrained checkpoints are being prepared for release on <a href="https://github.com/BinCVER/Flash4DGS" target="_blank" rel="noopener">GitHub</a>.</p>
+    </div>
+
+    <div class="weights-grid">
+      <div class="weight-col">
+        <div>
+          <h3>Neural 3D Video</h3>
+          <div class="weight-meta">6 scenes · 7k iters · 1352×1014</div>
+          <div class="weight-stats">32.34 dB · 1,841 FPS · 71 MB mean</div>
+        </div>
+        <a class="weight-btn is-soon" href="https://github.com/BinCVER/Flash4DGS" target="_blank" rel="noopener">Coming Soon on GitHub</a>
+      </div>
+      <div class="weight-col">
+        <div>
+          <h3>MeetRoom</h3>
+          <div class="weight-meta">3 scenes · 7k iters · 1280×720</div>
+          <div class="weight-stats">32.32 dB · 2,377 FPS · 46 MB mean</div>
+        </div>
+        <a class="weight-btn is-soon" href="https://github.com/BinCVER/Flash4DGS" target="_blank" rel="noopener">Coming Soon on GitHub</a>
+      </div>
+      <div class="weight-col">
+        <div>
+          <h3>Technicolor Light-Field</h3>
+          <div class="weight-meta">5 scenes · 20k iters · 2048×1088</div>
+          <div class="weight-stats">33.79 dB · 1,135 FPS · 211 MB mean</div>
+        </div>
+        <a class="weight-btn is-soon" href="https://github.com/BinCVER/Flash4DGS" target="_blank" rel="noopener">Coming Soon on GitHub</a>
+      </div>
+      <div class="weight-col">
+        <div>
+          <h3>VRU Basketball</h3>
+          <div class="weight-meta">2 scenes · 7k iters · 1920×1080</div>
+          <div class="weight-stats">29.18 dB · 875 FPS · 88 MB mean</div>
+        </div>
+        <a class="weight-btn is-soon" href="https://github.com/BinCVER/Flash4DGS" target="_blank" rel="noopener">Coming Soon on GitHub</a>
+      </div>
+    </div>
+  </section>
+
+  <!-- ==================== CITATION ==================== -->
+  <section class="wrap band" id="citation">
+    <div class="section-heading">
+      <h2>Citation</h2>
+      <p>If you find Flash4DGS useful in your research, please consider citing our ICLR 2027 paper.</p>
+    </div>
+
+    <div class="bibtex">
+      <button class="bibtex-copy" type="button" data-copy-target="bibCode">Copy</button>
+      <pre id="bibCode">@inproceedings{huang2027flash4dgs,
+  title     = {Flash4DGS: Fast and Compact 4D Gaussian Splatting for Dynamic Scene Rendering},
+  author    = {Huang, Guoxi and Gao, Ge and Qi, Zipeng and Wang, Haoran and Xie, Zeke and Anantrasirichai, Nantheera},
+  booktitle = {International Conference on Learning Representations (ICLR)},
+  year      = {2027},
+  url       = {https://openreview.net/forum?id=peGRILBOdk}
+}</pre>
+    </div>
+
+    <p class="ack-note">
+      <strong>Acknowledgements.</strong> This work was supported by the UKRI MyWorld Strength in Places Program (SIPF00006/1) and the EPSRC ECR International Collaboration Grants (EP/Y002490/1).
+    </p>
+  </section>
+
+</main>
+
+<footer>
+  <div class="wrap">
+    Flash4DGS · Project Page · ICLR 2027 · <a href="https://github.com/BinCVER/Flash4DGS" target="_blank" rel="noopener">GitHub</a> · <a href="https://openreview.net/forum?id=peGRILBOdk" target="_blank" rel="noopener">OpenReview</a>
+  </div>
+</footer>
+
+<dialog class="lightbox" id="lightbox" aria-label="Zoomed figure preview">
+  <img id="lightboxImg" src="" alt="">
+</dialog>
+
+<script src="app.js"></script>
+</body>
+</html>

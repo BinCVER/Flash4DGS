@@ -1,0 +1,113 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 220 176" fill="none">
+  <defs>
+    <!-- Anisotropic 4D Gaussian radial density kernels -->
+    <radialGradient id="gsTeal" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#1d746e" stop-opacity="0.92"/>
+      <stop offset="48%" stop-color="#297d77" stop-opacity="0.58"/>
+      <stop offset="82%" stop-color="#6cc2b9" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#6cc2b9" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="gsAmber" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#d9622b" stop-opacity="0.90"/>
+      <stop offset="50%" stop-color="#e77e4d" stop-opacity="0.52"/>
+      <stop offset="85%" stop-color="#f3b08e" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#f3b08e" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="gsMint" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#1e3a4c" stop-opacity="0.82"/>
+      <stop offset="55%" stop-color="#2d6a78" stop-opacity="0.40"/>
+      <stop offset="100%" stop-color="#2d6a78" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="boltAmber" x1="156" y1="14" x2="102" y2="162" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#f27d42"/>
+      <stop offset="55%" stop-color="#d9622b"/>
+      <stop offset="100%" stop-color="#b84a18"/>
+    </linearGradient>
+    <linearGradient id="frontGlass" x1="104" y1="38" x2="184" y2="158" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.92"/>
+      <stop offset="100%" stop-color="#f4f8f7" stop-opacity="0.86"/>
+    </linearGradient>
+    <clipPath id="clipFront">
+      <polygon points="104,66 184,38 184,130 104,158"/>
+    </clipPath>
+    <clipPath id="clipMid">
+      <polygon points="70,56 150,28 150,120 70,148"/>
+    </clipPath>
+  </defs>
+
+  <!-- 4D Space-Time Frustum Connector Rays (t0 -> t2) -->
+  <g stroke="#94a3b8" stroke-width="1.25" stroke-dasharray="3 3.5" opacity="0.7">
+    <line x1="36" y1="46" x2="104" y2="66"/>
+    <line x1="116" y1="18" x2="184" y2="38"/>
+    <line x1="36" y1="138" x2="104" y2="158"/>
+    <line x1="116" y1="110" x2="184" y2="130"/>
+  </g>
+
+  <!-- ==================== SLICE t0 (Back Past Frame: DC-only support) ==================== -->
+  <polygon points="36,46 116,18 116,110 36,138" fill="#f5f7f8" fill-opacity="0.88" stroke="#b6c0c7" stroke-width="1.5" stroke-linejoin="round"/>
+  <!-- Faint low-capacity DC Gaussian -->
+  <ellipse cx="66" cy="88" rx="22" ry="12" transform="rotate(-24 66 88)" fill="#94a3b8" fill-opacity="0.28"/>
+  <ellipse cx="66" cy="88" rx="16" ry="8.5" transform="rotate(-24 66 88)" stroke="#94a3b8" stroke-opacity="0.45" stroke-width="1" stroke-dasharray="2.5 2"/>
+
+  <!-- ==================== SLICE t1 (Middle Frame: Angular band growth) ==================== -->
+  <polygon points="70,56 150,28 150,120 70,148" fill="#fafcfc" fill-opacity="0.86" stroke="#64748b" stroke-width="1.7" stroke-linejoin="round"/>
+  <g clip-path="url(#clipMid)">
+    <ellipse cx="98" cy="92" rx="28" ry="15" transform="rotate(-28 98 92)" fill="url(#gsTeal)" opacity="0.65"/>
+    <ellipse cx="98" cy="92" rx="19" ry="9.5" transform="rotate(-28 98 92)" stroke="#297d77" stroke-opacity="0.5" stroke-width="1.1"/>
+    <ellipse cx="114" cy="112" rx="18" ry="10" transform="rotate(16 114 112)" fill="url(#gsAmber)" opacity="0.45"/>
+  </g>
+
+  <!-- ==================== SLICE t2 (Active Foreground Frame: Verified 4DGS + CPS) ==================== -->
+  <polygon points="104,66 184,38 184,130 104,158" fill="url(#frontGlass)"/>
+
+  <g clip-path="url(#clipFront)">
+    <!-- Subtle isometric pixel-tile grid -->
+    <g stroke="#dce5e5" stroke-width="0.9">
+      <line x1="130.7" y1="56.7" x2="130.7" y2="148.7"/>
+      <line x1="157.3" y1="47.3" x2="157.3" y2="139.3"/>
+      <line x1="104" y1="96.7" x2="184" y2="68.7"/>
+      <line x1="104" y1="127.3" x2="184" y2="99.3"/>
+    </g>
+
+    <!-- Alpha-composited Anisotropic 4D Gaussian Ellipsoids -->
+    <ellipse cx="148" cy="84" rx="34" ry="17.5" transform="rotate(-30 148 84)" fill="url(#gsTeal)"/>
+    <ellipse cx="156" cy="112" rx="28" ry="14.5" transform="rotate(20 156 112)" fill="url(#gsAmber)"/>
+    <ellipse cx="128" cy="116" rx="22" ry="11.5" transform="rotate(-12 128 116)" fill="url(#gsMint)"/>
+
+    <!-- Principal 1.5-sigma covariance rings (signature Gaussian Splatting contours) -->
+    <ellipse cx="148" cy="84" rx="23" ry="11" transform="rotate(-30 148 84)" stroke="#1b635e" stroke-opacity="0.72" stroke-width="1.25"/>
+    <ellipse cx="156" cy="112" rx="18.5" ry="9" transform="rotate(20 156 112)" stroke="#c24e1a" stroke-opacity="0.70" stroke-width="1.2"/>
+
+    <!-- Compact Prefix Storage (CPS) micro-bars tucked at top-right corner of active frame -->
+    <g transform="translate(160, 53) skewY(-19.29)" opacity="0.92">
+      <rect x="0" y="0" width="16" height="3.2" rx="1.1" fill="#111111"/>
+      <rect x="0" y="5.4" width="11.5" height="3.2" rx="1.1" fill="#297d77"/>
+      <rect x="0" y="10.8" width="7" height="3.2" rx="1.1" fill="#d9622b"/>
+    </g>
+  </g>
+
+  <!-- Crisp foreground viewport border -->
+  <polygon points="104,66 184,38 184,130 104,158" stroke="#111111" stroke-width="2.3" stroke-linejoin="round"/>
+
+  <!-- Corner registration nodes on active 4D slice -->
+  <circle cx="104" cy="66" r="2.7" fill="#111111"/>
+  <circle cx="184" cy="38" r="2.7" fill="#111111"/>
+  <circle cx="184" cy="130" r="2.7" fill="#111111"/>
+  <circle cx="104" cy="158" r="2.7" fill="#111111"/>
+
+  <!-- ==================== "FLASH" DUAL-FACET GEOMETRIC LIGHTNING VECTOR ==================== -->
+  <!-- White negative-space engraving halo for crisp separation across slices -->
+  <polygon points="156,14 104,95 127,92 102,162 154,81 131,84"
+           fill="#ffffff" stroke="#ffffff" stroke-width="6.5" stroke-linejoin="round"/>
+
+  <!-- Left obsidian facet -->
+  <polygon points="156,14 104,95 127,92 102,162 129,88" fill="#111111"/>
+
+  <!-- Right electric vermilion facet -->
+  <polygon points="156,14 129,88 102,162 154,81 131,84" fill="url(#boltAmber)"/>
+
+  <!-- Fine ink perimeter & central ridge -->
+  <polygon points="156,14 104,95 127,92 102,162 154,81 131,84"
+           stroke="#111111" stroke-width="1.6" stroke-linejoin="round"/>
+  <line x1="156" y1="14" x2="102" y2="162" stroke="#111111" stroke-width="1.1" stroke-opacity="0.45"/>
+</svg>
