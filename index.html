@@ -668,7 +668,7 @@
       <button class="bibtex-copy" type="button" data-copy-target="evalCli">Copy</button>
       <pre id="evalCli"># Render held-out views and benchmark CPS inference throughput on an RTX 4090:
 python render.py -s data/N3V/sear_steak -m checkpoints/n3dv/sear_steak --skip_train --iteration 7000
-python scripts/benchmark_fps.py checkpoints/n3dv/sear_steak --iteration 7000 --packed 1 --frozen 1</pre>
+python scripts/benchmark_fps.py checkpoints/n3dv/sear_steak --iteration 7000 --cps 1 --frozen 1</pre>
     </div>
   </section>
 
