@@ -23,6 +23,7 @@
 <p align="center">
   <a href="https://arxiv.org/abs/2612.30011"><img src="https://img.shields.io/badge/arXiv-2612.30011-B31B1B?logo=arxiv&logoColor=white" alt="arXiv"></a>
   <a href="https://bincver.github.io/Flash4DGS/"><img src="https://img.shields.io/badge/Project-Website-2c6b5e" alt="Project Page"></a>
+  <a href="https://huggingface.co/laputazz/Flash4DGS"><img src="https://img.shields.io/badge/%F0%9F%A4%97%20Hugging%20Face-Models-FFD21E?labelColor=333333" alt="Hugging Face Models"></a>
   <a href="https://github.com/BinCVER/Flash4DGS/releases/tag/v1.0"><img src="https://img.shields.io/badge/Weights-GitHub%20Release%20v1.0-d99b26" alt="Pretrained Weights"></a>
   <a href="LICENSE.md"><img src="https://img.shields.io/badge/License-3DGS%20Research-4b5563" alt="License"></a>
 </p>
@@ -55,7 +56,7 @@ All standardized numbers below are measured on a single NVIDIA RTX 4090 (24 GB):
 
 ## Pretrained Checkpoints (Open Weights)
 
-All 16 camera-ready checkpoints across Neural 3D Video, MeetRoom, Technicolor, and VRU Basketball are available under [**GitHub Releases (`v1.0`)**](https://github.com/BinCVER/Flash4DGS/releases/tag/v1.0):
+All 16 camera-ready checkpoints across Neural 3D Video, MeetRoom, Technicolor, and VRU Basketball are available on [**🤗 Hugging Face Hub (`laputazz/Flash4DGS`)**](https://huggingface.co/laputazz/Flash4DGS) (per-scene unpacked folders with lossless `cps_export.npz`) and [**GitHub Releases (`v1.0`)**](https://github.com/BinCVER/Flash4DGS/releases/tag/v1.0):
 
 | Archive | Scenes | Iters | Mean PSNR | Mean FPS | Mean CPS Size |
 |---|---|---:|---:|---:|---:|
