@@ -1322,18 +1322,6 @@ main section.band {
   border-color: var(--ink);
 }
 
-.ack-note {
-  margin: 22px 0 0;
-  font-size: 14.5px;
-  line-height: 1.65;
-  color: var(--muted);
-}
-
-.ack-note strong {
-  color: var(--ink);
-  font-weight: 650;
-}
-
 footer {
   margin-top: 64px;
   padding: 38px 0 54px;
