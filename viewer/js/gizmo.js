@@ -2,7 +2,7 @@
 
 const SVG = 'http://www.w3.org/2000/svg';
 const REACH = 34;
-const COLORS = ['#f26d78', '#86c95a', '#5aa5f5'];
+const COLORS = ['#d94f5c', '#4d9a38', '#2f76c9'];
 
 function element(name, attributes, text = '') {
   const node = document.createElementNS(SVG, name);
@@ -19,7 +19,7 @@ export class AxisGizmo {
       direction[axis] = sign;
       const group = element('g', { role: 'button', 'aria-label': `View from ${sign > 0 ? '+' : '-'}${'XYZ'[axis]}` });
       const line = element('line', { stroke: COLORS[axis], 'stroke-width': sign > 0 ? 2 : 0 });
-      const ball = element('circle', { r: sign > 0 ? 9 : 6, fill: sign > 0 ? COLORS[axis] : '#121820', stroke: COLORS[axis], 'stroke-width': 1.5 });
+      const ball = element('circle', { r: sign > 0 ? 9 : 6, fill: sign > 0 ? COLORS[axis] : '#ffffff', stroke: COLORS[axis], 'stroke-width': 1.5 });
       const label = element('text', {}, sign > 0 ? 'XYZ'[axis] : '');
       group.append(line, ball, label);
       group.addEventListener('click', () => pick(direction));

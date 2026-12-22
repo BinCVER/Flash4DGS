@@ -8,8 +8,8 @@ import {
 
 export const MODES = ['rgb', 'levels', 'residual', 'velocity', 'support', 'rings', 'depth'];
 
-/** L0..L5. An ordered ramp whose pairs stay distinct under colour-vision deficiency. */
-export const LEVEL_COLORS = ['#3f4b5e', '#2674d9', '#2dd4bf', '#e9f7c4', '#f59e0b', '#ef4444'];
+/** L0..L5. An ordered ramp whose pairs stay distinct on light and dark surfaces. */
+export const LEVEL_COLORS = ['#64748b', '#2563eb', '#297d77', '#65a30d', '#d97706', '#dc2626'];
 
 /** Colour ramp for velocity, temporal support and depth: viridis at eight even stops. */
 export const RAMP = ['#440154', '#46327e', '#365c8d', '#277f8e', '#1fa187', '#4ac16d', '#a0da39', '#fde725'];
