@@ -23,6 +23,7 @@
 <p align="center">
   <a href="https://arxiv.org/abs/2612.30011"><img src="https://img.shields.io/badge/arXiv-2612.30011-B31B1B?logo=arxiv&logoColor=white" alt="arXiv"></a>
   <a href="https://bincver.github.io/Flash4DGS/"><img src="https://img.shields.io/badge/Project-Website-2c6b5e" alt="Project Page"></a>
+  <a href="https://bincver.github.io/Flash4DGS/viewer/"><img src="https://img.shields.io/badge/FlashSplat-4D%20WebGL2%20Studio-14b8a6" alt="FlashSplat Interactive 4D Studio"></a>
   <a href="https://huggingface.co/laputazz/Flash4DGS"><img src="https://img.shields.io/badge/%F0%9F%A4%97%20Hugging%20Face-Models-FFD21E?labelColor=333333" alt="Hugging Face Models"></a>
   <a href="https://github.com/BinCVER/Flash4DGS/releases/tag/v1.0"><img src="https://img.shields.io/badge/Weights-GitHub%20Release%20v1.0-d99b26" alt="Pretrained Weights"></a>
   <a href="LICENSE.md"><img src="https://img.shields.io/badge/License-3DGS%20Research-4b5563" alt="License"></a>
@@ -85,6 +86,8 @@ All 16 camera-ready checkpoints across Neural 3D Video, MeetRoom, Technicolor, a
 | `gaussian_renderer/` | Python rendering & pre-baked inference interface over `flash4dgs_rasterizer` |
 | `arguments/` | Command-line options (`--verified_growth`, `--max_band`, `--probe_views`, `--check_views`, `--audit_views`, `--proposal_radius`, `--tau_rel`) |
 | `scripts/` | Dataset preparation, 7k/20k training launchers, CPS export (`export_cps_model.py`), and FPS benchmarking (`benchmark_fps.py`) |
+| `viewer/` | **FlashSplat** zero-dependency WebGL2 4D Gaussian studio: upload local checkpoints, stream all 32 Hugging Face models, or watch `train.py` optimize live |
+| `utils/live_viewer.py` | Built-in live HTTP bridge streaming in-memory CPS snapshots & telemetry from `train.py` to FlashSplat |
 | `ports/` | Adaptation patches porting verification-gated appearance growth onto **SC-GS** (`scgs-flash4dgs.patch`) and **Ex4DGS** (`ex4dgs-flash4dgs.patch`) |
 | `tests/` | Unit and CUDA regression tests for 4DSH prefix bands, zero-point probing, CPS parity, and forward-only 4D inference |
 
@@ -153,6 +156,13 @@ bash scripts/train_dnerf.sh <scene> [out_root]          # D-NeRF, white backgrou
 ```
 
 > Note: Runs are not bit-reproducible across machines due to CUDA atomics during densification (7k N3DV PSNR std across seeds is `0.08 dB`).
+
+### Interactive 4D Studio & Live Training Visualization (`FlashSplat`)
+
+`train.py` automatically starts a lightweight zero-dependency HTTP bridge on `http://127.0.0.1:6010` (`--live_port 6010`, `--live_interval 2.0`; pass `--live_port 0` or `--disable_viewer` to disable, or `--live_keep_alive` to keep serving after training completes):
+
+* **Watch training live in 4D**: Open `http://127.0.0.1:6010` locally (or connect from [**bincver.github.io/Flash4DGS/viewer/?live=http://127.0.0.1:6010**](https://bincver.github.io/Flash4DGS/viewer/?live=http://127.0.0.1:6010) over an SSH tunnel `ssh -L 6010:127.0.0.1:6010 <gpu-host>`) to orbit the 4D scene at 60 FPS, scrub time `t`, and watch verification-gated `[A1, A2, A3, T1, T2]` prefix bands light up in real time (`Band level` mode `2`) with zero serialization overhead when no browser is connected.
+* **Upload & inspect local weights**: Drop or select any `cps_export.npz`, `point_cloud.ply` (+ `prefix_levels.npy`), `cameras.json`, or whole checkpoint folder directly on [**bincver.github.io/Flash4DGS/**](https://bincver.github.io/Flash4DGS/) or `python -m http.server 8780 -d viewer` (100% client-side WebGL2; no files leave your machine).
 
 ---
 

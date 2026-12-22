@@ -1,0 +1,245 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="FlashSplat: an interactive 4D Gaussian splatting studio for Flash4DGS checkpoints and Compact Prefix Storage.">
+<meta name="theme-color" content="#0b0f14">
+<title>FlashSplat · Flash4DGS studio</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='5' fill='%23121820'/%3E%3Cpath d='M13.5 3 6 13.5h5L10 21l8-11h-5.2z' fill='%232dd4bf'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="styles.css">
+<script type="module" src="js/app.js"></script>
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13.5 3 6 13.5h5L10 21l8-11h-5.2z" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3.5 6.5v11a1.5 1.5 0 0 0 1.5 1.5h14a1.5 1.5 0 0 0 1.5-1.5v-8A1.5 1.5 0 0 0 19 8h-7l-2-2.5H5A1.5 1.5 0 0 0 3.5 7z"/></symbol>
+    <symbol id="i-orbit" viewBox="0 0 24 24"><circle cx="12" cy="12" r="2.2"/><path d="M20.5 12c0 2-3.8 3.7-8.5 3.7S3.5 14 3.5 12 7.3 8.3 12 8.3s8.5 1.7 8.5 3.7zM12 3.5c2 0 3.7 3.8 3.7 8.5S14 20.5 12 20.5 8.3 16.7 8.3 12 10 3.5 12 3.5z"/></symbol>
+    <symbol id="i-pick" viewBox="0 0 24 24"><circle cx="12" cy="12" r="5.5"/><path d="M12 3v5M12 16v5M3 12h5M16 12h5"/></symbol>
+    <symbol id="i-wipe" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="14" rx="1.5"/><path d="M12 3v18M7 9.5 5.8 12 7 14.5M17 9.5l1.2 2.5-1.2 2.5"/></symbol>
+    <symbol id="i-grid" viewBox="0 0 24 24"><path d="M8 6h8l4.5 12h-17zM5.8 12h12.4M12 6v12"/></symbol>
+    <symbol id="i-camera" viewBox="0 0 24 24"><path d="M4 7.5h9.5V16.5H4zM13.5 11l6.5-3.5v9L13.5 13z"/></symbol>
+    <symbol id="i-image" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="14" rx="1.5"/><circle cx="8.5" cy="10" r="1.5"/><path d="m4 17 5-4 3.5 2.5L16 12l4.5 4"/></symbol>
+    <symbol id="i-record" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3.5" fill="currentColor"/></symbol>
+    <symbol id="i-zen" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></symbol>
+    <symbol id="i-help" viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="12" rx="2"/><path d="M6.5 10h.01M10 10h.01M14 10h.01M17.5 10h.01M8 14.2h8"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13l10.5-6.5z" fill="currentColor"/></symbol>
+    <symbol id="i-pause" viewBox="0 0 24 24"><path d="M8 5.5v13M16 5.5v13" stroke-width="3"/></symbol>
+    <symbol id="i-prev" viewBox="0 0 24 24"><path d="M17 6.5v11L9 12z" fill="currentColor"/><path d="M6.5 6.5v11"/></symbol>
+    <symbol id="i-next" viewBox="0 0 24 24"><path d="M7 6.5v11l8-5.5z" fill="currentColor"/><path d="M17.5 6.5v11"/></symbol>
+    <symbol id="i-loop" viewBox="0 0 24 24"><path d="M5 12V9.5A2.5 2.5 0 0 1 7.5 7H18l-2.5-2.5M19 12v2.5a2.5 2.5 0 0 1-2.5 2.5H6l2.5 2.5"/></symbol>
+    <symbol id="i-pingpong" viewBox="0 0 24 24"><path d="M4 8.5h16l-3-3M20 15.5H4l3 3"/></symbol>
+    <symbol id="i-key" viewBox="0 0 24 24"><path d="M10 5.5 16.5 12 10 18.5 3.5 12z"/><path d="M19 4v6M16 7h6"/></symbol>
+    <symbol id="i-path" viewBox="0 0 24 24"><path d="M5 18c0-7 14-5 14-12"/><circle cx="5" cy="18" r="1.8"/><circle cx="19" cy="6" r="1.8"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M5 7h14M10 7V4.5h4V7M7 7l.8 12.5h8.4L17 7"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+    <symbol id="i-left" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="14" rx="1.5"/><path d="M9.5 5v14"/></symbol>
+    <symbol id="i-right" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="14" rx="1.5"/><path d="M14.5 5v14"/></symbol>
+  </defs>
+</svg>
+
+<div class="studio" id="studio">
+
+  <header class="toolbar">
+    <button class="tool" id="toggle-left" title="Scene dock" aria-pressed="true"><svg><use href="#i-left"/></svg></button>
+    <a class="brand" href="https://arxiv.org/abs/2612.30011" target="_blank" rel="noopener" title="Flash4DGS on arXiv">
+      <svg><use href="#i-bolt"/></svg><b>FlashSplat</b><span>Flash4DGS studio</span>
+    </a>
+    <div class="scene-title">
+      <b id="scene-name"></b><span id="scene-meta"></span>
+      <button class="variant-swap" id="switch-variant" hidden></button>
+      <span class="live-pill" id="live-pill" hidden></span>
+    </div>
+    <div class="tool-group">
+      <button class="tool labelled" id="open-files" title="Open .npz, .ply, .splat, levels .npy or cameras.json"><svg><use href="#i-folder"/></svg>Open</button>
+      <button class="tool labelled" id="open-folder" title="Open a whole Flash4DGS checkpoint folder">Folder</button>
+      <button class="tool" id="save-png" title="Save a PNG of the viewport"><svg><use href="#i-image"/></svg></button>
+    </div>
+    <div class="tool-group">
+      <button class="tool" id="tool-orbit" title="Orbit tool" aria-pressed="true"><svg><use href="#i-orbit"/></svg></button>
+      <button class="tool" id="tool-inspect" title="Inspect tool: click a Gaussian (I, or Alt+click)" aria-pressed="false"><svg><use href="#i-pick"/></svg></button>
+    </div>
+    <div class="tool-group">
+      <button class="tool" data-layer="grid" title="Ground grid (G)"><svg><use href="#i-grid"/></svg></button>
+      <button class="tool" data-layer="frustums" title="Camera frustums (C)"><svg><use href="#i-camera"/></svg></button>
+      <button class="tool labelled" id="compare" title="Split-screen comparison (V)" aria-pressed="false"><svg><use href="#i-wipe"/></svg>Compare</button>
+    </div>
+    <div class="tool-group end">
+      <button class="tool" id="zen" title="Hide the interface (H)"><svg><use href="#i-zen"/></svg></button>
+      <button class="tool" id="help" title="Shortcuts (?)"><svg><use href="#i-help"/></svg></button>
+      <button class="tool" id="toggle-right" title="Capacity dock" aria-pressed="true"><svg><use href="#i-right"/></svg></button>
+    </div>
+  </header>
+
+  <aside class="dock left" aria-label="Scene, layers and cameras">
+    <details id="live-details">
+      <summary>Live training<span class="note" id="live-state">Idle</span></summary>
+      <div class="fields">
+        <div class="live-row">
+          <input type="url" id="live-url" value="http://127.0.0.1:6010" placeholder="http://127.0.0.1:6010" spellcheck="false" aria-label="Training server URL">
+          <button class="btn-mini primary" id="live-connect">Connect</button>
+        </div>
+        <div class="live-stats" id="live-panel" hidden>
+          <div class="meter"><i id="live-bar"></i></div>
+          <dl class="stats" id="live-metrics"></dl>
+          <div class="live-actions">
+            <button class="btn-mini" id="live-pause" aria-pressed="false">Pause sync</button>
+            <button class="btn-mini" id="live-snap">Snapshot now</button>
+          </div>
+        </div>
+      </div>
+    </details>
+    <details open>
+      <summary>Checkpoints<span class="note">Hugging Face</span></summary>
+      <div class="variants" id="variants" role="tablist" aria-label="Checkpoint variant">
+        <button role="tab" data-variant="flash4dgs" aria-selected="true">Flash4DGS</button>
+        <button role="tab" data-variant="uniform" aria-selected="false">Uniform 4DSH</button>
+      </div>
+      <div class="presets" id="presets"></div>
+    </details>
+    <details open>
+      <summary>Layers</summary>
+      <div class="fields">
+        <label class="switch"><input type="checkbox" data-layer="grid">Ground grid<kbd>G</kbd></label>
+        <label class="switch"><input type="checkbox" data-layer="frustums">Camera frustums<kbd>C</kbd></label>
+        <label class="switch"><input type="checkbox" data-layer="path">Keyframe path</label>
+        <label class="switch"><input type="checkbox" data-layer="selection">Selected Gaussian</label>
+        <label class="field">Background
+          <select id="background"><option value="#0b0f14">Studio</option><option value="#000000">Black</option><option value="#ffffff">White</option></select>
+        </label>
+        <label class="field">Up axis
+          <select id="up-axis">
+            <option value="auto">Auto</option>
+            <option value="1,0,0">+X</option><option value="-1,0,0">−X</option>
+            <option value="0,1,0">+Y</option><option value="0,-1,0">−Y</option>
+            <option value="0,0,1">+Z</option><option value="0,0,-1">−Z</option>
+          </select>
+        </label>
+      </div>
+    </details>
+    <details open class="grow">
+      <summary>Cameras<span class="note" id="camera-count"></span></summary>
+      <div class="cameras" id="cameras"></div>
+    </details>
+  </aside>
+
+  <main class="viewport" id="viewport">
+    <canvas id="canvas" tabindex="0" aria-label="3D viewport"></canvas>
+    <div class="pills overlay" id="modes" role="radiogroup" aria-label="Render mode"></div>
+    <svg class="gizmo overlay" id="gizmo" viewBox="-50 -50 100 100" aria-label="View axes"></svg>
+    <div class="legend overlay" id="legend"></div>
+    <dl class="hud overlay">
+      <div><dt>FPS</dt><dd id="hud-fps"></dd></div>
+      <div><dt>Alive</dt><dd id="hud-alive"></dd></div>
+      <div><dt>Sort</dt><dd id="hud-sort"></dd></div>
+      <div><dt>Canvas</dt><dd id="hud-size"></dd></div>
+    </dl>
+    <div class="wipe" id="wipe" hidden>
+      <div class="wipe-tag before"><select id="reference" aria-label="Left side"></select></div>
+      <div class="wipe-handle" id="wipe-handle" role="slider" tabindex="0" aria-label="Comparison divider" aria-valuemin="0" aria-valuemax="100"><svg viewBox="0 0 24 24"><path d="M9.5 7 5 12l4.5 5M14.5 7l4.5 5-4.5 5"/></svg></div>
+      <div class="wipe-tag after" id="wipe-after">Full CPS 4DSH</div>
+    </div>
+    <div class="progress" id="progress" hidden>
+      <div class="progress-head"><b id="progress-name"></b><button class="tool" id="progress-cancel" title="Cancel"><svg><use href="#i-close"/></svg></button></div>
+      <div class="meter"><i id="progress-bar"></i></div>
+      <span id="progress-text"></span>
+    </div>
+    <div class="recording" id="recording" hidden><i></i>Recording <span id="recording-text"></span><button id="recording-stop">Stop</button></div>
+    <div class="toast" id="toast" role="status" hidden></div>
+    <div class="drop-target" id="drop-target" hidden><div><b>Drop to open</b><span>cps_export.npz · point_cloud.ply · prefix_levels.npy · .splat · cameras.json, or a whole folder</span></div></div>
+  </main>
+
+  <aside class="dock right" aria-label="Capacity and inspector">
+    <details open>
+      <summary>Prefix capacity<span class="note" id="capacity-target"></span></summary>
+      <div class="fields">
+        <label class="slider">Max active band<output id="cap-value"></output><input type="range" id="cap" min="0" max="5" step="1"></label>
+        <div class="ticks" id="cap-ticks"></div>
+        <div class="levels" id="levels"></div>
+        <dl class="stats" id="stats"></dl>
+      </div>
+    </details>
+    <details open>
+      <summary>Splat display<button class="link" id="display-reset">Reset</button></summary>
+      <div class="fields">
+        <label class="slider compact">Splat scale<output></output><input type="range" data-display="scale" min="0.05" max="2" step="0.01"></label>
+        <label class="slider compact">Opacity boost<output></output><input type="range" data-display="opacityGain" min="0.1" max="5" step="0.05"></label>
+        <label class="slider compact">Opacity threshold<output></output><input type="range" data-display="opacityMin" min="0" max="0.95" step="0.01"></label>
+        <label class="slider compact">Non-DC gain<output></output><input type="range" data-display="residualGain" min="1" max="16" step="0.5"></label>
+      </div>
+    </details>
+    <details open class="grow">
+      <summary>Gaussian inspector<button class="link" id="deselect" hidden>Clear</button></summary>
+      <div class="inspector" id="inspector"></div>
+    </details>
+  </aside>
+
+  <footer class="transport" aria-label="Timeline">
+    <div class="transport-controls">
+      <button class="tool" id="step-back" title="Previous frame ([)"><svg><use href="#i-prev"/></svg></button>
+      <button class="tool primary" id="play" title="Play or pause (Space)"><svg><use href="#i-play"/></svg></button>
+      <button class="tool" id="step-forward" title="Next frame (])"><svg><use href="#i-next"/></svg></button>
+      <button class="tool" id="loop" title="Loop"><svg><use href="#i-loop"/></svg></button>
+      <select id="speed" title="Playback speed" aria-label="Playback speed">
+        <option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option>
+      </select>
+    </div>
+    <div class="track" id="track" tabindex="0" role="slider" aria-label="Time" aria-valuemin="0" aria-valuemax="1">
+      <canvas id="sparkline"></canvas>
+      <div class="keys" id="keys"></div>
+      <div class="playhead" id="playhead"></div>
+      <div class="crosshair" id="crosshair" hidden><span></span></div>
+    </div>
+    <dl class="readout">
+      <div><dt>t</dt><dd id="time-value"></dd></div>
+      <div><dt>Frame</dt><dd id="frame-value"></dd></div>
+    </dl>
+    <div class="transport-controls">
+      <button class="tool labelled" id="add-key" title="Add a camera keyframe at this time (K)"><svg><use href="#i-key"/></svg>Keyframe</button>
+      <button class="tool" id="follow-path" title="Fly the keyframe path during playback" aria-pressed="false"><svg><use href="#i-path"/></svg></button>
+      <button class="tool" id="clear-keys" title="Delete all keyframes"><svg><use href="#i-trash"/></svg></button>
+      <button class="tool labelled record" id="record" title="Record one pass of the clip as WebM"><svg><use href="#i-record"/></svg>WebM</button>
+    </div>
+  </footer>
+</div>
+
+<input type="file" id="file-input" multiple hidden accept=".npz,.ply,.npy,.splat,.json">
+<input type="file" id="folder-input" webkitdirectory multiple hidden>
+
+<dialog id="shortcuts">
+  <form method="dialog"><h2>Shortcuts</h2><button class="tool" title="Close"><svg><use href="#i-close"/></svg></button></form>
+  <div class="shortcut-columns">
+    <dl>
+      <div><dt><kbd>Space</kbd></dt><dd>Play or pause</dd></div>
+      <div><dt><kbd>[</kbd><kbd>]</kbd></dt><dd>Previous or next frame</dd></div>
+      <div><dt><kbd>1</kbd>–<kbd>7</kbd></dt><dd>Render modes</dd></div>
+      <div><dt><kbd>V</kbd></dt><dd>Split-screen comparison</dd></div>
+      <div><dt><kbd>K</kbd></dt><dd>Add a camera keyframe</dd></div>
+      <div><dt><kbd>I</kbd></dt><dd>Inspect tool</dd></div>
+      <div><dt><kbd>F</kbd></dt><dd>Focus the selected Gaussian</dd></div>
+      <div><dt><kbd>R</kbd></dt><dd>Reset the view</dd></div>
+      <div><dt><kbd>G</kbd></dt><dd>Ground grid</dd></div>
+      <div><dt><kbd>C</kbd></dt><dd>Camera frustums</dd></div>
+      <div><dt><kbd>H</kbd></dt><dd>Hide or show the interface</dd></div>
+      <div><dt><kbd>?</kbd></dt><dd>This list</dd></div>
+    </dl>
+    <dl>
+      <div><dt>Left drag</dt><dd>Orbit</dd></div>
+      <div><dt>Right, middle or Shift drag</dt><dd>Pan</dd></div>
+      <div><dt>Wheel or pinch</dt><dd>Zoom</dd></div>
+      <div><dt>Double-click</dt><dd>Orbit around that point</dd></div>
+      <div><dt>Alt+click</dt><dd>Inspect a Gaussian</dd></div>
+      <div><dt><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></dt><dd>Fly</dd></div>
+      <div><dt><kbd>Q</kbd><kbd>E</kbd></dt><dd>Fly down or up</dd></div>
+      <div><dt><kbd>Shift</kbd></dt><dd>Fly faster</dd></div>
+      <div><dt>Click a key diamond</dt><dd>Go to that keyframe</dd></div>
+      <div><dt>Right-click it</dt><dd>Delete that keyframe</dd></div>
+      <div><dt><kbd>Esc</kbd></dt><dd>Clear the selection</dd></div>
+    </dl>
+  </div>
+</dialog>
+
+</body>
+</html>

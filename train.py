@@ -296,7 +296,7 @@ def new_rig_pruned():
 
 def training(
         dataset, opt, pipe, testing_iterations, saving_iterations,
-        checkpoint_iterations, checkpoint, debug_from, seed=0):
+        checkpoint_iterations, checkpoint, debug_from, seed=0, live_viewer=None):
 
     if not SPARSE_ADAM_AVAILABLE and opt.optimizer_type == "sparse_adam":
         sys.exit(f"Trying to use sparse adam but it is not installed, please install the correct rasterizer using pip install [3dgs_accel].")
@@ -1249,6 +1249,9 @@ def training(
     import hashlib
     observation_hash = hashlib.sha256()   # training-view sequence, compared across arms
     train_wall_t0 = time.perf_counter()
+    if live_viewer is not None:
+        src_label = os.path.basename(os.path.normpath(dataset.source_path or dataset.model_path))
+        live_viewer.configure_scene(scene, gaussians, opt.iterations, scene_name=src_label)
     first_iter += 1
     for iteration in range(first_iter, opt.iterations + 1):
         if network_gui.conn == None:
@@ -1820,6 +1823,12 @@ def training(
                                 "log_gain": camera_tone.gain.detach().cpu()},
                                os.path.join(scene.model_path, "camera_tone.pt"))
 
+        if live_viewer is not None:
+            live_viewer.on_iteration(
+                iteration, opt.iterations, float(loss.item()),
+                float(ema_loss_for_log), time.perf_counter() - train_wall_t0,
+                gaussians)
+
         if iteration in checkpoint_iterations:
             print("\n[ITER {}] Saving Checkpoint".format(iteration))
             training_state = {
@@ -1842,6 +1851,11 @@ def training(
             torch.save(
                 (gaussians.capture(), iteration, training_state),
                 scene.model_path + "/chkpnt" + str(iteration) + ".pth")
+
+    if live_viewer is not None:
+        live_viewer.mark_complete(
+            gaussians=gaussians, iteration=opt.iterations,
+            elapsed_sec=time.perf_counter() - train_wall_t0)
 
 def prepare_output_and_logger(
         args,
@@ -2002,6 +2016,14 @@ if __name__ == "__main__":
     pp = PipelineParams(parser)
     parser.add_argument('--ip', type=str, default="127.0.0.1")
     parser.add_argument('--port', type=int, default=6009)
+    parser.add_argument('--live_ip', type=str, default="127.0.0.1",
+                        help="bind address for the browser FlashSplat live viewer HTTP server")
+    parser.add_argument('--live_port', type=int, default=6010,
+                        help="port for the browser FlashSplat live viewer (0 disables)")
+    parser.add_argument('--live_interval', type=float, default=2.0,
+                        help="minimum seconds between live CPS snapshots while a browser is connected")
+    parser.add_argument('--live_keep_alive', action='store_true', default=False,
+                        help="keep the live viewer server running after training finishes until Ctrl+C")
     parser.add_argument('--debug_from', type=int, default=-1)
     parser.add_argument('--detect_anomaly', action='store_true', default=False)
     parser.add_argument("--test_iterations", nargs="+", type=int, default=[7_000, 30_000])
@@ -2022,8 +2044,15 @@ if __name__ == "__main__":
     safe_state(args.quiet, args.seed)
 
     # Start GUI server, configure and run training
+    live_server = None
     if not args.disable_viewer:
         network_gui.init(args.ip, args.port)
+        if int(args.live_port) > 0:
+            from utils.live_viewer import LiveViewerServer
+            live_server = LiveViewerServer(
+                host=args.live_ip, port=args.live_port,
+                interval_sec=args.live_interval)
+            live_server.start()
     torch.autograd.set_detect_anomaly(args.detect_anomaly)
     model_params = lp.extract(args)
     if getattr(model_params, "gt_inject", ""):
@@ -2031,11 +2060,19 @@ if __name__ == "__main__":
         spec = configure_gt_injection(model_params.gt_inject)
         print(f"[gt-inject] sphere centre {spec['center']} radius {spec['radius']} "
               f"gain 1 + {spec['amp']} sin(2 pi t) applied to every ground-truth frame")
-    training(
-        model_params, op.extract(args), pp.extract(args),
-        args.test_iterations, args.save_iterations,
-        args.checkpoint_iterations, args.start_checkpoint,
-        args.debug_from, args.seed)
-
-    # All done
-    print("\nTraining complete.")
+    try:
+        training(
+            model_params, op.extract(args), pp.extract(args),
+            args.test_iterations, args.save_iterations,
+            args.checkpoint_iterations, args.start_checkpoint,
+            args.debug_from, args.seed, live_viewer=live_server)
+        print("\nTraining complete.")
+        if live_server is not None and args.live_keep_alive:
+            print(f"[FlashSplat live] Training finished; keeping http://{args.live_ip}:{live_server.port} alive (Ctrl+C to exit).")
+            while True:
+                time.sleep(1.0)
+    except KeyboardInterrupt:
+        print("\nInterrupted.")
+    finally:
+        if live_server is not None:
+            live_server.close()
