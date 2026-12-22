@@ -457,6 +457,7 @@
   const studioFolderInput = document.getElementById("studioFolderInput");
   const studioLiveUrl = document.getElementById("studioLiveUrl");
   const studioFullLink = document.getElementById("studioFullLink");
+  const studioTrainPage = document.getElementById("studioTrainPage");
   let studioFrame = null;
   let studioReady = false;
   let pendingCall = null;
@@ -546,6 +547,15 @@
       ensureStudio(`?scene=${encodeURIComponent(scene).replace(/%2F/g, "/")}`);
     });
   });
+
+  function syncTrainLink() {
+    const url = (studioLiveUrl?.value || "").trim();
+    if (studioTrainPage) {
+      studioTrainPage.href = url ? `viewer/train.html?live=${encodeURIComponent(url)}` : "viewer/train.html";
+    }
+  }
+  studioLiveUrl?.addEventListener("input", syncTrainLink);
+  syncTrainLink();
 
   document.getElementById("studioConnectLive")?.addEventListener("click", () => {
     const url = (studioLiveUrl?.value || "http://127.0.0.1:6010").trim();

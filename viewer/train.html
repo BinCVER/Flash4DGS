@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Flash4DGS Live Training Studio — real-time 4D Gaussian splatting optimization, loss & prefix-band curves, and WebGL2 inspection.">
+<meta name="theme-color" content="#ffffff">
+<title>Flash4DGS · Live Training Studio</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='5' fill='%23111111'/%3E%3Cpath d='M13.5 3 6 13.5h5L10 21l8-11h-5.2z' fill='%23ffffff'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="train.css">
+<script type="module" src="js/train-studio.js"></script>
+</head>
+<body>
+
+<header class="masthead">
+  <div class="brand-group">
+    <a class="brand" href="../">Flash4DGS</a>
+    <span class="brand-sub">Live Training Studio</span>
+    <span class="status-badge" id="status-badge" data-state="idle">Idle</span>
+  </div>
+
+  <div class="masthead-controls">
+    <input type="url" id="server-url" value="http://127.0.0.1:6010" placeholder="http://127.0.0.1:6010" spellcheck="false" aria-label="Live train.py server URL">
+    <button class="btn primary" type="button" id="btn-connect">Connect</button>
+    <button class="btn" type="button" id="btn-pause" disabled>Pause Training</button>
+    <button class="btn" type="button" id="btn-snap" disabled>Snapshot Now</button>
+    <button class="btn" type="button" id="btn-export" disabled>Export CPS (.npz)</button>
+    <nav class="nav" aria-label="Studio navigation">
+      <a href="./">4D Checkpoint Studio</a>
+      <a href="../">Project Page</a>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+
+  <!-- Editorial Headline & Quick CLI Helper (collapsible when connected) -->
+  <section class="intro">
+    <div class="intro-head">
+      <div>
+        <h1 id="scene-heading">Real-Time 4D Optimization &amp; Prefix Band Growth</h1>
+        <p id="scene-subheading">Connect to a running <code>train.py --live_port 6010</code> session to orbit the 4D scene at 60 FPS while monitoring reconstruction loss and verification-gated <code>[A₁, A₂, A₃, T₁, T₂]</code> activation in real time.</p>
+      </div>
+      <div class="progress-wrap">
+        <div class="progress-track"><div class="progress-fill" id="iter-bar"></div></div>
+      </div>
+    </div>
+
+    <div class="cli-card" id="cli-card">
+      <div class="cli-head">
+        <span>Launch live training on a local or SSH-tunneled GPU (<code>ssh -L 6010:127.0.0.1:6010 user@gpu-host</code>):</span>
+        <button class="copy-btn" type="button" id="copy-cli">Copy</button>
+      </div>
+      <pre id="cli-text">python train.py -s data/N3V/sear_steak -m output/sear_steak --dynamic --backbone flash4dgs --verified_growth --max_band 5 --live_port 6010</pre>
+    </div>
+  </section>
+
+  <!-- 4-Column Hairline Editorial KPI Band (identical style to Project Homepage) -->
+  <dl class="stat-row" aria-label="Live training telemetry">
+    <div class="stat-cell">
+      <dd id="kpi-iter">0 / —</dd>
+      <dt>Training Iteration</dt>
+      <p id="kpi-speed">Waiting for connection</p>
+    </div>
+    <div class="stat-cell">
+      <dd id="kpi-loss">—</dd>
+      <dt>EMA Training Loss</dt>
+      <p id="kpi-loss-sub">0.8 L₁ + 0.2 D-SSIM</p>
+    </div>
+    <div class="stat-cell">
+      <dd id="kpi-gs">—</dd>
+      <dt>4D Gaussian Primitives</dt>
+      <p id="kpi-alive">— alive at current frame t</p>
+    </div>
+    <div class="stat-cell">
+      <dd id="kpi-active">—</dd>
+      <dt>Active Non-DC 4DSH Rows</dt>
+      <p id="kpi-cps">Compact Prefix Storage (CPS)</p>
+    </div>
+  </dl>
+
+  <!-- Two-Column Editorial Stage: Interactive 4D WebGL2 Viewport + Live Training Curves -->
+  <section class="workspace">
+    <div class="stage-col">
+      <div class="stage-toolbar">
+        <div class="pills" id="mode-pills" role="radiogroup" aria-label="Render mode"></div>
+        <div class="stage-selects">
+          <select id="cam-select" aria-label="Capture rig camera"><option value="">Free orbit</option></select>
+          <select id="bg-select" aria-label="Viewport background">
+            <option value="#f5f5f5">Gallery</option>
+            <option value="#ffffff">White</option>
+            <option value="#141619">Charcoal</option>
+            <option value="#000000">Black</option>
+          </select>
+          <button class="btn-pill" type="button" id="btn-grid" aria-pressed="true" title="Toggle ground grid">Grid</button>
+          <button class="btn-pill" type="button" id="btn-frustums" aria-pressed="false" title="Toggle camera frustums">Rigs</button>
+          <button class="btn-pill" type="button" id="btn-reset" title="Reset camera view">Reset</button>
+        </div>
+      </div>
+
+      <div class="viewport-frame" id="viewport">
+        <canvas id="canvas" tabindex="0" aria-label="Live 4D Gaussian viewport"></canvas>
+        <svg class="gizmo" id="gizmo" viewBox="-50 -50 100 100" aria-label="View axes"></svg>
+        <div class="hud">
+          <span>FPS <b id="hud-fps">idle</b></span>
+          <span>Sort <b id="hud-sort">0.0 ms</b></span>
+          <span>Snapshot <b id="hud-snap">—</b></span>
+        </div>
+      </div>
+
+      <div class="transport">
+        <button class="play-btn" type="button" id="btn-play" aria-label="Play or pause 4D timeline">
+          <svg viewBox="0 0 24 24" id="play-icon"><rect x="6" y="5" width="4" height="14"/><rect x="14" y="5" width="4" height="14"/></svg>
+        </button>
+        <div class="track" id="track" tabindex="0" role="slider" aria-label="Time" aria-valuemin="0" aria-valuemax="1">
+          <canvas id="sparkline"></canvas>
+          <div class="keys" id="keys"></div>
+          <div class="playhead" id="playhead"></div>
+          <div class="crosshair" id="crosshair" hidden><span></span></div>
+        </div>
+        <div class="time-readout">
+          <span>t = <b id="time-value">0.000</b></span>
+          <span>Frame <b id="frame-value">0 / 299</b></span>
+        </div>
+      </div>
+    </div>
+
+    <aside class="analytics-col" aria-label="Live optimization curves and band allocation">
+      <div class="panel">
+        <div class="panel-head">
+          <h3>EMA Training Loss</h3>
+          <span class="panel-meta" id="loss-range">0.8 L₁ + 0.2 D-SSIM</span>
+        </div>
+        <canvas class="chart" id="chart-loss"></canvas>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <h3>Active Non-DC 4DSH Rows (%)</h3>
+          <span class="panel-meta" id="active-range">Verification-gated prefix growth</span>
+        </div>
+        <canvas class="chart" id="chart-active"></canvas>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <h3>Prefix Band Distribution</h3>
+          <span class="panel-meta" id="band-summary">[DC, A₁, A₂, A₃, T₁, T₂]</span>
+        </div>
+        <div class="band-bars" id="band-bars"></div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <h3>Verified Growth Milestones</h3>
+          <span class="panel-meta" id="event-count">0 events</span>
+        </div>
+        <ul class="event-list" id="event-list">
+          <li class="empty">Waiting for verification-gated band activations…</li>
+        </ul>
+      </div>
+    </aside>
+  </section>
+
+</main>
+
+<footer>
+  <div class="wrap">
+    Flash4DGS · Live Training Studio · ICLR 2027 · <a href="https://arxiv.org/abs/2612.30011" target="_blank" rel="noopener">arXiv:2612.30011</a> · <a href="https://github.com/BinCVER/Flash4DGS" target="_blank" rel="noopener">GitHub</a>
+  </div>
+</footer>
+
+<div class="toast" id="toast" role="status" hidden></div>
+
+</body>
+</html>
