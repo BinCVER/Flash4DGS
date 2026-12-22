@@ -1207,6 +1207,171 @@ main section.band {
   vertical-align: -1px;
 }
 
+/* ==================== INTERACTIVE 4D STUDIO EMBED ==================== */
+.studio-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  margin-bottom: 14px;
+}
+
+.studio-actions,
+.studio-live-box {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.studio-live-box input {
+  height: 34px;
+  width: 196px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--soft);
+  color: var(--ink);
+  font: 12.5px var(--mono);
+}
+
+.studio-live-box input:focus {
+  outline: none;
+  border-color: var(--teal);
+  background: #ffffff;
+}
+
+.studio-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 13px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: #ffffff;
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 550;
+  text-decoration: none;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+
+.studio-btn:hover {
+  border-color: var(--ink);
+  background: var(--soft);
+}
+
+.studio-btn.solid {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: #ffffff;
+}
+
+.studio-btn.solid:hover {
+  background: #2b2b2b;
+}
+
+.studio-btn.teal {
+  background: #0f766e;
+  border-color: #0f766e;
+  color: #ffffff;
+}
+
+.studio-btn.teal:hover {
+  background: #115e59;
+}
+
+.studio-btn.on-dark {
+  background: rgba(255, 255, 255, 0.1);
+  border-color: rgba(255, 255, 255, 0.24);
+  color: #ffffff;
+}
+
+.studio-btn.on-dark:hover {
+  background: rgba(255, 255, 255, 0.18);
+  border-color: #ffffff;
+}
+
+.studio-shell {
+  position: relative;
+  width: 100%;
+  height: min(74vh, 680px);
+  min-height: 520px;
+  background: #0b0f14;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.studio-shell.is-dragover {
+  outline: 2.5px dashed #2dd4bf;
+  outline-offset: -8px;
+}
+
+.studio-shell iframe {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+
+.studio-cover[hidden] {
+  display: none !important;
+}
+
+.studio-cover {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 28px;
+  background:
+    radial-gradient(640px 320px at 50% 35%, rgba(45, 212, 191, 0.14), transparent 70%),
+    #0b0f14;
+  color: #e6ebf1;
+  text-align: center;
+}
+
+.studio-cover-inner {
+  max-width: 600px;
+}
+
+.studio-cover h3 {
+  margin: 14px 0 8px;
+  font-size: 22px;
+  font-weight: 650;
+  color: #ffffff;
+  letter-spacing: -0.01em;
+}
+
+.studio-cover h3 code,
+.studio-cover p code {
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.1);
+  color: #5eead4;
+  font: 0.9em var(--mono);
+}
+
+.studio-cover p {
+  margin: 0 0 20px;
+  font-size: 14.5px;
+  line-height: 1.55;
+  color: #a3afbd;
+}
+
+.studio-cover-btns {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+}
+
 /* ==================== PRETRAINED WEIGHTS ==================== */
 .weights-grid {
   display: grid;

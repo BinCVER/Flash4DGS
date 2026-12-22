@@ -449,4 +449,127 @@
     );
     sections.forEach((s) => io.observe(s));
   }
+
+  /* ==================== 8. FLASHSPLAT 4D STUDIO EMBED & UPLOAD ==================== */
+  const studioShell = document.getElementById("studioShell");
+  const studioCover = document.getElementById("studioCover");
+  const studioFileInput = document.getElementById("studioFileInput");
+  const studioFolderInput = document.getElementById("studioFolderInput");
+  const studioLiveUrl = document.getElementById("studioLiveUrl");
+  const studioFullLink = document.getElementById("studioFullLink");
+  let studioFrame = null;
+  let studioReady = false;
+  let pendingCall = null;
+
+  function ensureStudio(query = "") {
+    if (studioFullLink && query) studioFullLink.href = `viewer/${query}`;
+    if (studioFrame) {
+      if (query && !pendingCall) {
+        studioReady = false;
+        studioFrame.src = `viewer/index.html${query}`;
+      }
+      return studioFrame;
+    }
+    studioFrame = document.createElement("iframe");
+    studioFrame.title = "FlashSplat Interactive 4D Studio";
+    studioFrame.allow = "fullscreen";
+    studioFrame.src = `viewer/index.html${query}`;
+    studioFrame.addEventListener("load", () => {
+      studioReady = true;
+      if (pendingCall) {
+        const fn = pendingCall;
+        pendingCall = null;
+        fn(studioFrame.contentWindow);
+      }
+    });
+    if (studioCover) {
+      studioCover.hidden = true;
+      studioCover.remove();
+    }
+    studioShell?.appendChild(studioFrame);
+    return studioFrame;
+  }
+
+  function forwardFilesToStudio(items) {
+    if (!items.length) return;
+    pendingCall = (win) => win.flashSplatOpenFiles?.(items);
+    if (studioFrame && studioReady && studioFrame.contentWindow?.flashSplatOpenFiles) {
+      const fn = pendingCall;
+      pendingCall = null;
+      fn(studioFrame.contentWindow);
+    } else {
+      ensureStudio("");
+    }
+  }
+
+  async function readDroppedEntries(dataTransfer) {
+    const walk = async (entry) => {
+      if (entry.isFile) {
+        const file = await new Promise((res, rej) => entry.file(res, rej));
+        return [{ path: entry.fullPath.slice(1), file }];
+      }
+      const reader = entry.createReader();
+      const children = [];
+      for (;;) {
+        const batch = await new Promise((res, rej) => reader.readEntries(res, rej));
+        if (!batch.length) break;
+        children.push(...batch);
+      }
+      return (await Promise.all(children.map(walk))).flat();
+    };
+    const entries = [...(dataTransfer.items || [])].map((i) => i.webkitGetAsEntry?.()).filter(Boolean);
+    if (entries.length) return (await Promise.all(entries.map(walk))).flat();
+    return [...(dataTransfer.files || [])].map((file) => ({ path: file.name, file }));
+  }
+
+  document.getElementById("studioLaunchBtn")?.addEventListener("click", () => ensureStudio(""));
+  document.getElementById("studioUploadFiles")?.addEventListener("click", () => studioFileInput?.click());
+  document.getElementById("studioCoverUploadBtn")?.addEventListener("click", () => studioFileInput?.click());
+  document.getElementById("studioUploadFolder")?.addEventListener("click", () => studioFolderInput?.click());
+
+  studioFileInput?.addEventListener("change", (e) => {
+    const items = [...e.target.files].map((file) => ({ path: file.name, file }));
+    e.target.value = "";
+    forwardFilesToStudio(items);
+  });
+
+  studioFolderInput?.addEventListener("change", (e) => {
+    const items = [...e.target.files].map((file) => ({ path: file.webkitRelativePath || file.name, file }));
+    e.target.value = "";
+    forwardFilesToStudio(items);
+  });
+
+  document.querySelectorAll("[data-studio-preset]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const scene = btn.dataset.studioPreset;
+      pendingCall = null;
+      ensureStudio(`?scene=${encodeURIComponent(scene).replace(/%2F/g, "/")}`);
+    });
+  });
+
+  document.getElementById("studioConnectLive")?.addEventListener("click", () => {
+    const url = (studioLiveUrl?.value || "http://127.0.0.1:6010").trim();
+    if (!url) return;
+    if (studioFullLink) studioFullLink.href = `viewer/?live=${encodeURIComponent(url)}`;
+    if (studioFrame && studioReady && studioFrame.contentWindow?.flashSplatConnectLive) {
+      studioFrame.contentWindow.flashSplatConnectLive(url);
+    } else {
+      pendingCall = null;
+      ensureStudio(`?live=${encodeURIComponent(url)}`);
+    }
+  });
+
+  if (studioShell) {
+    let dragDepth = 0;
+    studioShell.addEventListener("dragenter", (e) => { e.preventDefault(); dragDepth++; studioShell.classList.add("is-dragover"); });
+    studioShell.addEventListener("dragleave", (e) => { e.preventDefault(); dragDepth = Math.max(0, dragDepth - 1); if (!dragDepth) studioShell.classList.remove("is-dragover"); });
+    studioShell.addEventListener("dragover", (e) => e.preventDefault());
+    studioShell.addEventListener("drop", async (e) => {
+      e.preventDefault();
+      dragDepth = 0;
+      studioShell.classList.remove("is-dragover");
+      const items = await readDroppedEntries(e.dataTransfer);
+      forwardFilesToStudio(items);
+    });
+  }
 })();

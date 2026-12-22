@@ -19,6 +19,7 @@
   <a class="brand" href="#top">Flash4DGS</a>
   <nav class="nav" aria-label="Primary sections">
     <a href="#compare">Interactive Viewpoints</a>
+    <a href="#studio">4D Studio &amp; Upload</a>
     <a href="#videos">Trajectory Gallery</a>
     <a href="#method">Method &amp; CPS</a>
     <a href="#speed">1,841 FPS Breakdown</a>
@@ -70,6 +71,10 @@
       <a href="https://huggingface.co/laputazz/Flash4DGS" target="_blank" rel="noopener">
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="9" cy="10" r="1"/><circle cx="15" cy="10" r="1"/><path d="M8.5 14.5c1 1.5 2.2 2 3.5 2s2.5-.5 3.5-2"/></svg>
         Hugging Face
+      </a>
+      <a href="#studio">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13.5 3 6 13.5h5L10 21l8-11h-5.2z"/></svg>
+        4D WebGL2 Studio
       </a>
       <a href="#weights">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 4 7.5v9L12 21l8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9"/></svg>
@@ -230,6 +235,54 @@
           </div>
         </div>
       </aside>
+    </div>
+  </section>
+
+  <!-- ==================== INTERACTIVE 4D WEBGL2 STUDIO (UPLOAD & LIVE TRAINING) ==================== -->
+  <section class="wrap band" id="studio">
+    <div class="section-heading">
+      <h2>FlashSplat · Interactive 4D Studio &amp; Live Training Viewer</h2>
+      <p>Upload or drag-and-drop your own Flash4DGS weights (<code>cps_export.npz</code>, <code>point_cloud.ply</code> + <code>prefix_levels.npy</code>, or an entire checkpoint folder) for 100% client-side WebGL2 rendering, stream any of our 32 released checkpoints, or connect directly to a running <code>train.py</code> process to watch 4D Gaussians and prefix bands optimize live.</p>
+    </div>
+
+    <div class="studio-bar">
+      <div class="studio-actions">
+        <button class="studio-btn solid" type="button" id="studioUploadFiles">Upload Files (.npz / .ply)</button>
+        <button class="studio-btn" type="button" id="studioUploadFolder">Upload Checkpoint Folder</button>
+        <button class="studio-btn" type="button" data-studio-preset="n3dv/sear_steak">sear_steak (47 MB)</button>
+        <button class="studio-btn" type="button" data-studio-preset="meetroom/trimming">trimming (34 MB)</button>
+        <button class="studio-btn" type="button" data-studio-preset="uniform/n3dv/sear_steak">sear_steak · Uniform (278 MB)</button>
+      </div>
+      <div class="studio-live-box">
+        <input type="url" id="studioLiveUrl" value="http://127.0.0.1:6010" placeholder="http://127.0.0.1:6010" spellcheck="false" aria-label="Live train.py server URL">
+        <button class="studio-btn teal" type="button" id="studioConnectLive">Connect Live train.py</button>
+        <a class="studio-btn" id="studioFullLink" href="viewer/" target="_blank" rel="noopener">Full Screen ↗</a>
+      </div>
+    </div>
+
+    <div class="studio-shell" id="studioShell">
+      <div class="studio-cover" id="studioCover">
+        <div class="studio-cover-inner">
+          <div class="tz-cover-badge">Zero-Upload Client-Side WebGL2 · Live Training Stream</div>
+          <h3>Drop a Flash4DGS checkpoint folder or <code>.npz</code> / <code>.ply</code> file here</h3>
+          <p>Files stay 100% in your browser memory—nothing is uploaded to an external server. Or launch the interactive 4D studio below to stream Hugging Face checkpoints and live <code>train.py</code> runs.</p>
+          <div class="studio-cover-btns">
+            <button class="studio-btn teal" type="button" id="studioLaunchBtn">Launch Interactive 4D Studio</button>
+            <button class="studio-btn on-dark" type="button" id="studioCoverUploadBtn">Select Local Weights</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <input type="file" id="studioFileInput" multiple hidden accept=".npz,.ply,.npy,.splat,.json">
+    <input type="file" id="studioFolderInput" webkitdirectory multiple hidden>
+
+    <div class="bibtex" style="margin-top: 16px;">
+      <button class="bibtex-copy" type="button" data-copy-target="liveCli">Copy</button>
+      <pre id="liveCli"># Stream live 4D Gaussians &amp; prefix-band growth into FlashSplat while training (zero overhead when disconnected):
+python train.py -s data/N3V/sear_steak -m output/sear_steak --dynamic --backbone flash4dgs --verified_growth --max_band 5 --live_port 6010
+# Local GPU: click "Connect Live train.py" above (http://127.0.0.1:6010) or open http://127.0.0.1:6010 directly.
+# Remote GPU via SSH: ssh -L 6010:127.0.0.1:6010 user@gpu-server, then connect to http://127.0.0.1:6010 above.</pre>
     </div>
   </section>
 
