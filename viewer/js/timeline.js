@@ -83,12 +83,12 @@ export class Timeline {
     const y = (count) => 16 + (high - count) / Math.max(1, high - low) * (height - 33);   // label above, keys below
     pen.beginPath();
     this.curve.forEach((count, k) => pen.lineTo(k / (this.curve.length - 1) * width, y(count)));
-    pen.strokeStyle = '#2dd4bf';
+    pen.strokeStyle = '#297d77';
     pen.lineWidth = 1.5;
     pen.lineJoin = 'round';
     pen.stroke();
-    pen.font = '10px "JetBrains Mono", "Cascadia Mono", ui-monospace, Consolas, monospace';
-    pen.fillStyle = '#728090';
+    pen.font = '10px ui-monospace, "SF Mono", Consolas, monospace';
+    pen.fillStyle = '#777777';
     pen.textBaseline = 'top';
     pen.fillText(`alive ${low.toLocaleString('en-US')} to ${high.toLocaleString('en-US')}`, 5, 3);
   }

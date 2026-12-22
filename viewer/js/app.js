@@ -67,7 +67,7 @@ const state = {
   variant: 'flash4dgs',
   time: 0, playing: true, direction: 1, pingpong: false, speed: 1,
   main: { ...FULL }, reference: { mode: 'rgb', cap: 0 }, compare: false, wipe: 0.5,
-  levelMask: 63, display: { ...DISPLAY_DEFAULTS }, background: '#0b0f14',
+  levelMask: 63, display: { ...DISPLAY_DEFAULTS }, background: '#f5f5f5',
   layers: { grid: true, frustums: false, path: true, selection: true },
   inspecting: false, selected: null, camera: null, hoveredCamera: null, followPath: false, recording: null,
 };
@@ -200,13 +200,16 @@ function helpers() {
   const segments = new Segments();
   const size = scene.frustumDepth;
   const away = ({ eye }) => Math.hypot(...eye.map((v, c) => v - camera.pose.eye[c])) > size * 1.1;
+  const lightBg = parseColor(state.background)[0] > 0.5;
+  const hiHex = lightBg ? '#111111' : '#ffffff';
+  const hiRgb = lightBg ? [0.07, 0.07, 0.07] : [1, 1, 1];
   scene.cameras.forEach((rig, k) => {                      // the hovered list row shows even with the layer off
     const lit = k === state.hoveredCamera;
     if (!(layers.frustums || lit) || !away(rig)) return;
-    segments.frustum(rig, size, parseColor(lit ? '#ffffff' : rig.isTest ? '#f59e0b' : '#2dd4bf'), lit ? 1 : 0.75, lit ? 2.5 : 1.25);
+    segments.frustum(rig, size, parseColor(lit ? hiHex : rig.isTest ? '#d9622b' : '#297d77'), lit ? 1 : 0.78, lit ? 2.5 : 1.25);
   });
   if (layers.path && path.keys.length && !(state.followPath && state.playing)) {
-    const amber = parseColor('#f59e0b');
+    const amber = parseColor('#d9622b');
     const first = path.keys[0].t, last = path.keys.at(-1).t;
     if (last > first) segments.polyline(Array.from({ length: 129 }, (_, k) => path.at(first + (last - first) * k / 128).eye), amber, 0.9, 2);
     for (const key of path.keys) {
@@ -221,11 +224,11 @@ function helpers() {
     const { pos, alive } = at(state.time);
     const axes = eigenSymmetric3(model.cov6.subarray(i * 6, i * 6 + 6))
       .map(({ value, vector }) => vector.map((v) => 2 * state.display.scale * Math.sqrt(Math.max(value, 0)) * v));
-    segments.ellipsoid(pos, axes, [1, 1, 1], alive ? 0.95 : 0.35, 1.5);
+    segments.ellipsoid(pos, axes, hiRgb, alive ? 0.95 : 0.35, 1.5);
     if (model.is4D) {                                      // drift over mu +- 2 sigma; brighter inside the clip
       const sigma = Math.sqrt(model.covT[i]), from = model.tMean[i] - 2 * sigma, to = model.tMean[i] + 2 * sigma;
-      segments.add(at(from).pos, at(to).pos, parseColor('#f59e0b'), 0.35, 1.5);
-      if (to > 0 && from < 1) segments.add(at(Math.max(0, from)).pos, at(Math.min(1, to)).pos, parseColor('#f59e0b'), 1, 2.5);
+      segments.add(at(from).pos, at(to).pos, parseColor('#d9622b'), 0.35, 1.5);
+      if (to > 0 && from < 1) segments.add(at(Math.max(0, from)).pos, at(Math.min(1, to)).pos, parseColor('#d9622b'), 1, 2.5);
     }
   }
   return segments;

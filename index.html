@@ -246,16 +246,16 @@
     </div>
 
     <div class="studio-bar">
-      <div class="studio-actions">
-        <button class="studio-btn solid" type="button" id="studioUploadFiles">Upload Files (.npz / .ply)</button>
-        <button class="studio-btn" type="button" id="studioUploadFolder">Upload Checkpoint Folder</button>
-        <button class="studio-btn" type="button" data-studio-preset="n3dv/sear_steak">sear_steak (47 MB)</button>
-        <button class="studio-btn" type="button" data-studio-preset="meetroom/trimming">trimming (34 MB)</button>
-        <button class="studio-btn" type="button" data-studio-preset="uniform/n3dv/sear_steak">sear_steak · Uniform (278 MB)</button>
+      <div class="pills studio-pills">
+        <button class="is-primary" type="button" id="studioUploadFiles">Upload Weights (.npz / .ply)</button>
+        <button type="button" id="studioUploadFolder">Upload Folder</button>
+        <button type="button" data-studio-preset="n3dv/sear_steak">sear_steak<span class="pill-bench">47 MB</span></button>
+        <button type="button" data-studio-preset="meetroom/trimming">trimming<span class="pill-bench">34 MB</span></button>
+        <button type="button" data-studio-preset="uniform/n3dv/sear_steak">sear_steak · Uniform<span class="pill-bench">278 MB</span></button>
       </div>
       <div class="studio-live-box">
         <input type="url" id="studioLiveUrl" value="http://127.0.0.1:6010" placeholder="http://127.0.0.1:6010" spellcheck="false" aria-label="Live train.py server URL">
-        <button class="studio-btn teal" type="button" id="studioConnectLive">Connect Live train.py</button>
+        <button class="studio-btn" type="button" id="studioConnectLive">Connect Live train.py</button>
         <a class="studio-btn" id="studioFullLink" href="viewer/" target="_blank" rel="noopener">Full Screen ↗</a>
       </div>
     </div>
@@ -263,12 +263,12 @@
     <div class="studio-shell" id="studioShell">
       <div class="studio-cover" id="studioCover">
         <div class="studio-cover-inner">
-          <div class="tz-cover-badge">Zero-Upload Client-Side WebGL2 · Live Training Stream</div>
+          <div class="studio-kicker">Client-Side WebGL2 · Zero Server Upload · Live Training</div>
           <h3>Drop a Flash4DGS checkpoint folder or <code>.npz</code> / <code>.ply</code> file here</h3>
-          <p>Files stay 100% in your browser memory—nothing is uploaded to an external server. Or launch the interactive 4D studio below to stream Hugging Face checkpoints and live <code>train.py</code> runs.</p>
+          <p>Weights are parsed directly in your browser memory—nothing is uploaded to an external server. Or launch the interactive 4D studio below to stream released checkpoints and live <code>train.py</code> runs.</p>
           <div class="studio-cover-btns">
-            <button class="studio-btn teal" type="button" id="studioLaunchBtn">Launch Interactive 4D Studio</button>
-            <button class="studio-btn on-dark" type="button" id="studioCoverUploadBtn">Select Local Weights</button>
+            <button class="weight-btn" type="button" id="studioLaunchBtn">Launch Interactive 4D Studio</button>
+            <button class="studio-btn" type="button" id="studioCoverUploadBtn">Select Local Weights</button>
           </div>
         </div>
       </div>
