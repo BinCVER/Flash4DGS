@@ -26,6 +26,9 @@
   <a href="https://huggingface.co/laputazz/Flash4DGS"><img src="https://img.shields.io/badge/%F0%9F%A4%97%20Hugging%20Face-Models-FFD21E?labelColor=333333" alt="Hugging Face Models"></a>
   <a href="https://github.com/BinCVER/Flash4DGS/releases/tag/v1.0"><img src="https://img.shields.io/badge/Weights-GitHub%20Release%20v1.0-d99b26" alt="Pretrained Weights"></a>
   <a href="LICENSE.md"><img src="https://img.shields.io/badge/License-3DGS%20Research-4b5563" alt="License"></a>
+  <br>
+  <a href="https://paperswithcode.co/api/v1/papers/2612.30011/leaderboard-badge-link?eval=54766"><img src="https://paperswithcode.co/api/v1/papers/2612.30011/leaderboard-badge.svg?eval=54766&live=1" alt="Papers with Code: #1 on VRU"></a>
+  <a href="https://paperswithcode.co/api/v1/papers/2612.30011/leaderboard-badge-link?eval=54763"><img src="https://paperswithcode.co/api/v1/papers/2612.30011/leaderboard-badge.svg?eval=54763&live=1" alt="Papers with Code: #2 on Neural 3D Video"></a>
 </p>
 
 <p align="center">
