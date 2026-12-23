@@ -2019,9 +2019,9 @@ if __name__ == "__main__":
     parser.add_argument('--ip', type=str, default="127.0.0.1")
     parser.add_argument('--port', type=int, default=6009)
     parser.add_argument('--live_ip', type=str, default="127.0.0.1",
-                        help="bind address for the browser FlashSplat live viewer HTTP server")
+                        help="bind address for the browser Flash4DGS live viewer HTTP server")
     parser.add_argument('--live_port', type=int, default=0,
-                        help="port for the browser FlashSplat live viewer (0 disables)")
+                        help="port for the browser Flash4DGS live viewer (0 disables)")
     parser.add_argument('--live_interval', type=float, default=2.0,
                         help="minimum seconds between live CPS snapshots while a browser is connected")
     parser.add_argument('--live_keep_alive', action='store_true', default=False,
@@ -2070,7 +2070,7 @@ if __name__ == "__main__":
             args.debug_from, args.seed, live_viewer=live_server)
         print("\nTraining complete.")
         if live_server is not None and args.live_keep_alive:
-            print(f"[FlashSplat live] Training finished; keeping http://{args.live_ip}:{live_server.port} alive (Ctrl+C to exit).")
+            print(f"[Flash4DGS live] Training finished; keeping http://{args.live_ip}:{live_server.port} alive (Ctrl+C to exit).")
             while True:
                 time.sleep(1.0)
     except KeyboardInterrupt:

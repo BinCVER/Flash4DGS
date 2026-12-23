@@ -1,4 +1,4 @@
-# Live HTTP streaming bridge between train.py and the WebGL2 FlashSplat viewer.
+# Live HTTP streaming bridge between train.py and the WebGL2 Flash4DGS viewer.
 #
 # Zero external dependencies (stdlib ThreadingHTTPServer + NumPy/PyTorch).
 # All GPU tensor reads happen ONLY on the main training thread inside
@@ -90,7 +90,7 @@ def _quick_level_stats(gaussians, chain_tuple, max_rows):
 
 @torch.no_grad()
 def snapshot_cps_npz(gaussians):
-    """Serialize current GaussianModel into FlashSplat's cps_export.npz byte format."""
+    """Serialize current GaussianModel into Flash4DGS cps_export.npz byte format."""
     n = int(gaussians._xyz.shape[0])
     is_4d = getattr(gaussians, "gaussian_dim", 3) == 4
     max_rows = int(gaussians.get_max_sh_channels - 1)
@@ -369,10 +369,10 @@ class LiveViewerServer:
         except OSError:
             self._httpd = _Server((self.host, 0), Handler)
         self.port = int(self._httpd.server_address[1])
-        self._thread = threading.Thread(target=self._httpd.serve_forever, name="flashsplat-live", daemon=True)
+        self._thread = threading.Thread(target=self._httpd.serve_forever, name="flash4dgs-live", daemon=True)
         self._thread.start()
         shown_host = "127.0.0.1" if self.host == "0.0.0.0" else self.host
-        print(f"[FlashSplat live] http://{shown_host}:{self.port}  "
+        print(f"[Flash4DGS live] http://{shown_host}:{self.port}  "
               f"(or connect from website with ?live=http://{shown_host}:{self.port})")
         return True
 

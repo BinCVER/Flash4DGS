@@ -1,4 +1,4 @@
-# FlashSplat
+# Flash4DGS · Interactive 4D Studio
 
 An interactive studio for [Flash4DGS](https://arxiv.org/abs/2612.30011) checkpoints: it plays dynamic
 scenes in the browser straight from Compact Prefix Storage (CPS) files, and shows where each Gaussian

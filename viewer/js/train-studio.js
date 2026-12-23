@@ -1,5 +1,5 @@
 // Flash4DGS Live Training Studio: real-time 4D optimization monitor, curves, and WebGL2 viewport.
-// Reuses the core FlashSplat ES modules (fourd-math, loaders, renderer, camera, gizmo, timeline, sort-worker).
+// Reuses the core Flash4DGS viewer ES modules (fourd-math, loaders, renderer, camera, gizmo, timeline, sort-worker).
 
 import { BAND_CHAIN_4D, BAND_NAMES, aliveCurve, capacityStats } from './fourd-math.js';
 import { fetchBytes, loadLocal, loadNpz, parseCameras, pickFiles } from './loaders.js';
