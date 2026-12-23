@@ -1251,7 +1251,7 @@ def training(
     train_wall_t0 = time.perf_counter()
     if live_viewer is not None:
         src_label = os.path.basename(os.path.normpath(dataset.source_path or dataset.model_path))
-        live_viewer.configure_scene(scene, gaussians, opt.iterations, scene_name=src_label)
+        live_viewer.configure_scene(scene, gaussians, opt.iterations, scene_name=src_label, sh_driver=sh_driver)
     first_iter += 1
     for iteration in range(first_iter, opt.iterations + 1):
         if network_gui.conn == None:
@@ -1580,7 +1580,7 @@ def training(
             defer_retention_test = False
             report_test_iterations = (
                 () if defer_retention_test else testing_iterations)
-            training_report(tb_writer, iteration, Ll1, loss, l1_loss, iter_start.elapsed_time(iter_end), report_test_iterations, scene, render, (pipe, background, dataset.train_test_exp, SPARSE_ADAM_AVAILABLE), dataset.train_test_exp)
+            training_report(tb_writer, iteration, Ll1, loss, l1_loss, iter_start.elapsed_time(iter_end), report_test_iterations, scene, render, (pipe, background, dataset.train_test_exp, SPARSE_ADAM_AVAILABLE), dataset.train_test_exp, live_viewer=live_viewer)
             # Densification
             # Upstream 4DGS exposes the same point ceiling (its N3DV configs
             # leave it off); dense CSA storage needs it, since appearance
@@ -1805,7 +1805,7 @@ def training(
                     render,
                     (pipe, background, dataset.train_test_exp,
                      SPARSE_ADAM_AVAILABLE),
-                    dataset.train_test_exp)
+                    dataset.train_test_exp, live_viewer=live_viewer)
 
         # Persist the end-of-iteration state. In particular, save after the CSA
         # probe/allocation pass so model parameters and allocator state describe
@@ -1823,11 +1823,11 @@ def training(
                                 "log_gain": camera_tone.gain.detach().cpu()},
                                os.path.join(scene.model_path, "camera_tone.pt"))
 
-        if live_viewer is not None:
+        if live_viewer is not None and not (sh_driver is not None and sh_driver.probation_active):
             live_viewer.on_iteration(
                 iteration, opt.iterations, float(loss.item()),
                 float(ema_loss_for_log), time.perf_counter() - train_wall_t0,
-                gaussians)
+                gaussians, sh_driver=sh_driver)
 
         if iteration in checkpoint_iterations:
             print("\n[ITER {}] Saving Checkpoint".format(iteration))
@@ -1963,7 +1963,7 @@ def prepare_output_and_logger(
         print("Tensorboard not available: not logging progress")
     return tb_writer
 
-def training_report(tb_writer, iteration, Ll1, loss, l1_loss, elapsed, testing_iterations, scene : Scene, renderFunc, renderArgs, train_test_exp):
+def training_report(tb_writer, iteration, Ll1, loss, l1_loss, elapsed, testing_iterations, scene : Scene, renderFunc, renderArgs, train_test_exp, live_viewer=None):
     if tb_writer:
         tb_writer.add_scalar('train_loss_patches/l1_loss', Ll1.item(), iteration)
         tb_writer.add_scalar('train_loss_patches/total_loss', loss.item(), iteration)
@@ -1999,6 +1999,8 @@ def training_report(tb_writer, iteration, Ll1, loss, l1_loss, elapsed, testing_i
                 psnr_test /= len(config['cameras'])
                 l1_test /= len(config['cameras'])          
                 print("\n[ITER {}] Evaluating {}: L1 {} PSNR {}".format(iteration, config['name'], l1_test, psnr_test))
+                if live_viewer is not None:
+                    live_viewer.on_eval(iteration, config['name'], psnr_test, l1_test)
                 if tb_writer:
                     tb_writer.add_scalar(config['name'] + '/loss_viewpoint - l1_loss', l1_test, iteration)
                     tb_writer.add_scalar(config['name'] + '/loss_viewpoint - psnr', psnr_test, iteration)
@@ -2018,7 +2020,7 @@ if __name__ == "__main__":
     parser.add_argument('--port', type=int, default=6009)
     parser.add_argument('--live_ip', type=str, default="127.0.0.1",
                         help="bind address for the browser FlashSplat live viewer HTTP server")
-    parser.add_argument('--live_port', type=int, default=6010,
+    parser.add_argument('--live_port', type=int, default=0,
                         help="port for the browser FlashSplat live viewer (0 disables)")
     parser.add_argument('--live_interval', type=float, default=2.0,
                         help="minimum seconds between live CPS snapshots while a browser is connected")

@@ -1,9 +1,9 @@
-// Verifies loaders.js and fourd-math.js against verify_reference.py on a real checkpoint.
+// Verifies loaders.js and fourd-math.js against verify_reference.py on a real checkpoint, and camera.js on its rig.
 //
 //   node verify_math.mjs [checkpoint_dir]
 //
-// checkpoint_dir holds cps_export.npz and cameras_rig.json of sear_steak (default: $FLASHSPLAT_CHECKPOINT,
-// then the local sample). Set $PYTHON to use a specific interpreter; it only needs NumPy.
+// checkpoint_dir holds cps_export.npz and cameras_rig.json of sear_steak (default: $FLASHSPLAT_CHECKPOINT).
+// Set $PYTHON to use a specific interpreter; it only needs NumPy.
 
 import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
@@ -13,7 +13,8 @@ import { fileURLToPath } from 'node:url';
 import {
   aliveCurve, bake4D, capacityStats, evalColor, projectCovariance, projectPoint, sigma4D, sliceAt,
 } from './js/fourd-math.js';
-import { createDemoScene, loadNpz, parseCameras, readNpz } from './js/loaders.js';
+import { createDemoScene, loadNpz, parseCameras, pickFiles, readNpz } from './js/loaders.js';
+import { CameraController, rigPose } from './js/camera.js';
 
 const HERE = fileURLToPath(new URL('.', import.meta.url));
 const CHECKPOINT = process.argv[2] ?? process.env.FLASHSPLAT_CHECKPOINT;
@@ -174,6 +175,25 @@ const p = projectPoint(view, centroid);
 check('cam00: scene centroid in front and near the image centre',
   p.z > 0.2 && Math.abs(p.x / view.width - 0.5) < 0.25 && Math.abs(p.y / view.height - 0.5) < 0.25,
   `z ${p.z.toFixed(2)}, pixel (${p.x.toFixed(0)}, ${p.y.toFixed(0)}) of ${view.width}x${view.height}`);
+
+const handlers = {};
+globalThis.window = { addEventListener() {} };
+const controller = new CameraController(
+  { clientWidth: 1200, clientHeight: 600, addEventListener(name, handler) { handlers[name] = handler; } },
+  { wake() {}, moved() {} },
+);
+controller.snapTo(rigPose(cam00, centroid));
+const shown = [[1200, 600], [800, 600], [600, 800], [2560, 1080], [390, 844]].map(([width, height]) => {
+  const { focal } = controller.view(width, height);
+  return [Math.max(width / view.width, height / view.height) * view.focal / focal, 1];
+});
+check('cam00: every window shape shows the sensor frustum, never more', worst(shown) < 1e-12, `${shown.length} shapes, off by ${worst(shown).toExponential(1)}`);
+const locked = controller.view(1200, 600).focal;
+handlers.wheel({ preventDefault() {}, deltaY: 0, deltaMode: 0 });
+check('cam00: free orbit starts from the field of view on screen',
+  controller.pose.aspect === Infinity && Math.abs(controller.view(1200, 600).focal / locked - 1) < 1e-12, `focal ${locked.toFixed(1)} px`);
+const picked = pickFiles([3000, 7000].flatMap((it) => ['point_cloud.ply', 'csa_levels.npy'].map((name) => ({ path: `run/point_cloud/iteration_${it}/${name}` }))));
+check('local files: the newest iteration with its own level map', picked.scene.path.includes('_7000/') && picked.levels.path.includes('_7000/'), picked.scene.path);
 
 // ---------------------------------------------------------------- demo scene and syntax
 

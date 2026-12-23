@@ -1,7 +1,7 @@
 // FlashSplat studio: state, scene input, the frame loop and the interface around the viewport.
 
 import { aliveCurve, eigenSymmetric3, pickSplat, sliceAt } from './fourd-math.js';
-import { createDemoScene, fetchBytes, loadNpz, loadPly, loadSplat, parseCameras, parseLevels } from './loaders.js';
+import { fetchBytes, loadLocal, loadNpz, loadPly, loadSplat, parseCameras, parseLevels, pickFiles } from './loaders.js';
 import { LEVEL_COLORS, MODES, RAMP, Renderer, SUPPORT_RANGE, Segments, parseColor } from './renderer.js';
 import {
   CameraController, CameraPath, download, framingPose, groundHeight, guessUp, recordWebm, rigPose, rigUp, savePng, sceneBounds,
@@ -63,9 +63,9 @@ const megabytes = (bytes) => (bytes / 2 ** 20).toFixed(1);
 const clipFrames = (listed) => (listed > 1 ? listed : DEFAULT_FRAMES);
 
 const state = {
-  scene: null,                                   // { name, model, cameras, frames, preset, up, radius, center, grid, velocityRange }
+  scene: null,                                   // once open: { name, model, cameras, frames, preset, up, radius, center, grid, velocityRange }
   variant: 'flash4dgs',
-  time: 0, playing: true, direction: 1, pingpong: false, speed: 1,
+  time: 0, playing: false, direction: 1, pingpong: false, speed: 1,
   main: { ...FULL }, reference: { mode: 'rgb', cap: 0 }, compare: false, wipe: 0.5,
   levelMask: 63, display: { ...DISPLAY_DEFAULTS }, background: '#f5f5f5',
   layers: { grid: true, frustums: false, path: true, selection: true },
@@ -106,6 +106,7 @@ const sort = { busy: false, sent: '', done: '', recycled: null, waiting: [], ali
 const orderKey = () => [state.scene.id, state.time, state.levelMask, ...camera.pose.eye, ...camera.forward].join();
 
 function requestOrder() {
+  if (!state.scene) return;
   const key = orderKey();
   if (sort.busy || key === sort.done) return;
   sort.busy = true;
@@ -145,18 +146,18 @@ function wake() {
 
 function frame(now) {
   scheduled = false;
-  const continuous = now - lastFrame < 250;
-  const dt = continuous ? (now - lastFrame) / 1000 : 0;
-  if (continuous) frameMs = frameMs ? frameMs * 0.92 + (now - lastFrame) * 0.08 : now - lastFrame;
+  const dt = lastFrame ? Math.min((now - lastFrame) / 1000, 1) : 0;    // 0 after a pause; capped for a tab that was hidden
+  if (dt) frameMs = frameMs ? frameMs * 0.92 + dt * 1000 * 0.08 : dt * 1000;
   lastFrame = now;
 
-  if (state.playing) advance(dt);
-  if (state.followPath && state.playing && path.keys.length > 1) camera.snapTo(path.at(state.time));
+  const playing = state.playing && state.scene !== null;
+  if (playing) advance(dt);
+  if (state.followPath && playing && path.keys.length > 1) camera.snapTo(path.at(state.time));
   const moving = camera.update(dt, now);
   requestOrder();
   draw(state.recording !== null);
-  drawInterface(moving || state.playing);
-  if (moving || state.playing) wake();
+  drawInterface(moving || playing);
+  if (moving || playing) wake();
   else lastFrame = 0;
 }
 
@@ -175,7 +176,7 @@ function advance(dt) {
   state.time = t;
 }
 
-/** Renders the viewport. `clean` leaves out the studio helpers, for exported images and video. */
+/** Renders the viewport: just its background without a scene. `clean` leaves out the studio helpers, for exported images and video. */
 function draw(clean) {
   const { scene } = state;
   const ratio = Math.min(window.devicePixelRatio, 2);
@@ -183,13 +184,13 @@ function draw(clean) {
   renderer.render({
     view: camera.view(canvas.width, canvas.height),
     time: state.time,
-    panes: state.compare
+    panes: !scene ? [] : state.compare
       ? [{ ...state.reference, from: 0, to: state.wipe }, { ...FULL, from: state.wipe, to: 1 }]
       : [{ ...state.main, from: 0, to: 1 }],
-    display: { ...state.display, velocityRange: scene.velocityRange, depthRange: sort.depthRange },
+    display: { ...state.display, velocityRange: scene?.velocityRange, depthRange: sort.depthRange },
     background: parseColor(state.background),
-    grid: !clean && state.layers.grid ? scene.grid : null,
-    segments: clean ? null : helpers(),
+    grid: !clean && state.layers.grid ? scene?.grid : null,
+    segments: clean || !scene ? null : helpers(),
     pixelRatio: ratio,
   });
 }
@@ -239,7 +240,7 @@ function drawInterface(running) {
   gizmo.draw(camera.view(1, 1).w2c);
   updateCard?.(state.time);
   $('hud-fps').textContent = running && frameMs ? `${Math.round(1000 / frameMs)}` : 'idle';
-  $('hud-alive').textContent = `${sort.alive.toLocaleString('en-US')} / ${state.scene.model.count.toLocaleString('en-US')}`;
+  $('hud-alive').textContent = `${sort.alive.toLocaleString('en-US')} / ${(state.scene?.model.count ?? 0).toLocaleString('en-US')}`;
   $('hud-sort').textContent = `${sort.ms.toFixed(1)} ms`;
   $('hud-size').textContent = `${canvas.width} × ${canvas.height}`;
   if (activeLook().mode === 'depth') drawLegend();
@@ -254,8 +255,7 @@ function openScene({ name, model, cameras = [], frames, preset = null, keepView 
   const prev = state.scene;
   const sameScene = keepView || Boolean(preset && prev?.preset && prev.preset.folder === preset.folder && prev.preset.scene === preset.scene);
   const kept = sameScene && prev && {
-    pose: { ...camera.pose, eye: [...camera.pose.eye], q: [...camera.pose.q] },
-    camera: state.camera, followPath: state.followPath, time: state.time, direction: state.direction, playing: state.playing, keys: path.keys.slice(),
+    camera: state.camera, time: state.time, direction: state.direction, playing: state.playing, keys: path.keys.slice(),
   };
 
   renderer.setModel(model);
@@ -295,17 +295,14 @@ function openScene({ name, model, cameras = [], frames, preset = null, keepView 
   timeline.frames = state.scene.frames;
   updateCurve();
   lookChanged();
-  arrangeScene();
-  if (kept) {
-    setFollow(kept.followPath);
-    camera.snapTo(kept.pose);
-    markCamera(kept.camera !== null && kept.camera < cameras.length ? kept.camera : null);
-  }
+  arrangeScene(kept);
+  if (kept) markCamera(kept.camera !== null && kept.camera < cameras.length ? kept.camera : null);
 }
 
-/** Everything that follows from the camera rig and the up axis, then the opening view. */
-function arrangeScene() {
+/** Everything that follows from the camera rig and the up axis, then the opening view unless the current one is kept. */
+function arrangeScene(keepView = false) {
   const { scene } = state;
+  if (!scene) return;
   const { cameras, model } = scene;
   const bounds = sceneBounds(model);
   const choice = $('up-axis').value;
@@ -327,13 +324,14 @@ function arrangeScene() {
   $('camera-count').textContent = cameras.length || '';
   $('cameras').replaceChildren(...(cameras.length ? cameras.map(cameraRow) : [emptyNote('Open a cameras.json to list the capture rig.')]));
   state.camera = null;
-  resetView();
+  if (!keepView) resetView();
 }
 
 function cameraRow(rig, k) {
   const row = document.createElement('button');
   row.className = 'camera';
-  row.innerHTML = `${rig.isTest ? '<i class="badge" title="Held-out test view">TEST</i>' : ''}<span>${rig.width}×${rig.height}</span>`;
+  row.innerHTML = `${rig.isTest ? '<i class="badge" title="Held-out test view">TEST</i>' : ''}<span></span>`;
+  row.lastChild.textContent = `${rig.width}×${rig.height}`;
   row.prepend(rig.name);
   row.addEventListener('click', () => {
     setFollow(false);
@@ -366,6 +364,7 @@ function markCamera(index) {
 
 /** The first held-out rig camera, or an upright framing of the scene when it has no cameras. */
 function resetView() {
+  if (!state.scene) return;
   const { cameras, bounds } = state.scene;
   setFollow(false);
   if (cameras.length) {
@@ -390,13 +389,14 @@ function focusOn(index) {
 }
 
 function pickAt(x, y) {
+  if (!state.scene) return null;
   const { scale, opacityGain, opacityMin } = state.display;
   const view = camera.view(canvas.clientWidth, canvas.clientHeight);
   return pickSplat(state.scene.model, view, x, y, state.time, { levelMask: state.levelMask, scale, opacityGain, opacityMin });
 }
 
 function updateCurve() {
-  timeline.setCurve(aliveCurve(state.scene.model, CURVE_BINS, state.levelMask));
+  if (state.scene) timeline.setCurve(aliveCurve(state.scene.model, CURVE_BINS, state.levelMask));
 }
 
 // ---------------------------------------------------------------- scene input
@@ -504,45 +504,30 @@ function setVariant(variant) {
 /** Opens whatever a drop or the file picker delivered: [{ path, file }]. */
 async function openFiles(items) {
   if (live.active) disconnectLive();
-  const named = (pattern) => items.filter(({ path: at }) => pattern.test(at));
-  const iteration = ({ path: at }) => Number(/iteration_(\d+)/.exec(at)?.[1] ?? 0);
-  const newest = (list) => list.sort((a, b) => iteration(b) - iteration(a))[0];
-  const scene = newest(named(/cps_export\.npz$/i)) ?? newest(named(/\.npz$/i)) ?? newest(named(/point_cloud\.ply$/i))
-    ?? newest(named(/\.ply$/i)) ?? named(/\.splat$/i)[0];
-  const folder = scene?.path.replace(/[^/]*$/, '');
-  const levelFiles = [...named(/prefix_levels\.npy$/i), ...named(/levels[^/]*\.npy$/i)];
-  const levels = scene ? levelFiles.find(({ path: at }) => at.startsWith(folder)) : levelFiles[0];
-  const rigFile = named(/(^|\/)cameras\.json$/i)[0] ?? named(/\.json$/i)[0];
-
-  const readRig = async () => parseCameras(await rigFile.file.text());
+  const { scene, name: sceneName, levels, rig } = pickFiles(items);
+  const readRig = async () => parseCameras(await rig.file.text());
   if (scene) {
-    const segments = scene.path.split('/').filter(Boolean);
-    const name = segments.length > 1 ? segments[0] : segments[0].replace(/\.\w+$/, '');
-    await withProgress(name, async ({ onProgress, preparing }) => {
+    await withProgress(sceneName, async ({ onProgress, preparing }) => {
       await preparing();
-      const kind = scene.path.split('.').pop().toLowerCase();
-      sceneSource = kind === 'ply' ? scene.file : null;
-      const levelMap = levels && parseLevels(await levels.file.arrayBuffer());
-      const model = kind === 'ply' ? await loadPly(scene.file, levelMap, onProgress)
-        : kind === 'splat' ? loadSplat(await scene.file.arrayBuffer()) : await loadNpz(await scene.file.arrayBuffer());
-      return { model, ...(rigFile && await readRig()) };
+      sceneSource = /\.ply$/i.test(scene.path) ? scene.file : null;
+      return { model: await loadLocal(scene, levels, onProgress), ...(rig && await readRig()) };
     });
   } else if (levels && sceneSource) {
-    const { name, cameras, frames } = state.scene;
+    const { name = 'point_cloud', cameras, frames } = state.scene ?? {};
     await withProgress(name, async ({ onProgress }) => ({
       model: await loadPly(sceneSource, parseLevels(await levels.file.arrayBuffer()), onProgress), cameras, frames,
     }));
-  } else if (rigFile) {
+  } else if (rig && state.scene) {
     try {
       const { cameras, frames } = await readRig();
       state.scene.cameras = cameras;
       state.scene.frames = timeline.frames = clipFrames(frames);
       arrangeScene();
     } catch (error) {
-      toast(`Could not read ${rigFile.path}: ${error.message}`, true);
+      toast(`Could not read ${rig.path}: ${error.message}`, true);
     }
   } else {
-    toast(levels ? 'Open a point_cloud.ply first, then its level map.' : 'No .npz, .ply, .splat or cameras.json among those files.', true);
+    toast(levels ? 'Open a point_cloud.ply first, then its level map.' : rig ? 'Open a scene first, then its cameras.json.' : 'No .npz, .ply, .splat or cameras.json among those files.', true);
   }
 }
 
@@ -566,7 +551,7 @@ async function droppedFiles(transfer) {
 const live = {
   url: '', active: false, paused: false, timer: null, fetching: false,
   statusCtrl: null, snapCtrl: null,
-  version: -1, hasRig: false, cameras: [], frames: DEFAULT_FRAMES, errors: 0,
+  version: -1, shown: '', hasRig: false, cameras: [], frames: DEFAULT_FRAMES, errors: 0,
 };
 
 function formatDuration(sec) {
@@ -590,10 +575,11 @@ function disconnectLive(note = 'Idle') {
 function connectLive(rawUrl = $('live-url').value) {
   const url = rawUrl.trim().replace(/\/+$/, '');
   if (!url) return;
+  loading?.abort();                                        // a checkpoint still on its way would replace the live scene
   disconnectLive('Connecting…');
   $('live-url').value = url;
   $('live-details').open = true;
-  Object.assign(live, { url, active: true, paused: false, version: -1, hasRig: false, cameras: [], frames: DEFAULT_FRAMES, errors: 0 });
+  Object.assign(live, { url, active: true, paused: false, version: -1, shown: '', hasRig: false, cameras: [], frames: DEFAULT_FRAMES, errors: 0 });
   $('live-connect').textContent = 'Disconnect';
   $('live-pause').setAttribute('aria-pressed', false);
   $('live-pause').textContent = 'Pause sync';
@@ -608,7 +594,6 @@ async function requestLiveSnapshot() {
     live.paused = false;
     $('live-pause').setAttribute('aria-pressed', false);
     $('live-pause').textContent = 'Pause sync';
-    clearTimeout(live.timer);
     pollLive();
   } catch (error) {
     toast(`Live snapshot request failed: ${error.message}`, true);
@@ -617,6 +602,8 @@ async function requestLiveSnapshot() {
 
 async function pollLive() {
   if (!live.active) return;
+  clearTimeout(live.timer);
+  live.statusCtrl?.abort();                                // ends a poll still under way, so only one loop goes on
   const controller = live.statusCtrl = new AbortController();
   try {
     const res = await fetch(`${live.url}/api/live/status`, { signal: controller.signal, cache: 'no-store' });
@@ -633,15 +620,19 @@ async function pollLive() {
     $('live-pill').hidden = false;
     $('live-pill').textContent = `${info.state === 'complete' ? 'DONE' : 'LIVE'} · ${info.iteration.toLocaleString('en-US')} / ${info.total_iterations.toLocaleString('en-US')}`;
 
-    const line = (k, v) => `<div><dt>${k}</dt><dd>${v}</dd></div>`;
-    $('live-metrics').innerHTML = [
+    const line = (...texts) => {
+      const row = document.createElement('div');
+      row.append(...['dt', 'dd'].map((tag, k) => Object.assign(document.createElement(tag), { textContent: texts[k] })));
+      return row;
+    };
+    $('live-metrics').replaceChildren(
       line('Scene', info.scene || 'training'),
       line('Iteration', `${info.iteration.toLocaleString('en-US')} / ${info.total_iterations.toLocaleString('en-US')}`),
-      line('EMA loss', Number(info.ema_loss ?? 0).toFixed(4)),
+      line('EMA loss', info.ema_loss?.toFixed(4) ?? '—'),    // null once the loss has diverged
       line('Gaussians', Number(info.num_gaussians ?? 0).toLocaleString('en-US')),
       line('Active non-DC', `${(Number(info.active_ratio ?? 0) * 100).toFixed(1)}%`),
       line('Elapsed', formatDuration(info.elapsed_sec ?? 0)),
-    ].join('');
+    );
 
     if (!live.paused && !live.fetching && info.snapshot_version > 0 && info.snapshot_version !== live.version) {
       live.fetching = true;
@@ -660,11 +651,11 @@ async function pollLive() {
           });
           const model = await loadNpz(npzBytes);
           if (live.active && !snapCtrl.signal.aborted) {
-            const keepView = live.version > 0;
-            live.version = info.snapshot_version;
+            const name = info.scene || 'Live training', keepView = live.shown === name;
+            Object.assign(live, { version: info.snapshot_version, shown: name });
             sceneSource = null;
             openScene({
-              name: info.scene || 'Live training',
+              name,
               model,
               cameras: live.cameras,
               frames: live.frames,
@@ -682,6 +673,7 @@ async function pollLive() {
   } catch (error) {
     if (controller.signal.aborted || !live.active) return;
     live.errors++;
+    Object.assign(live, { version: -1, hasRig: false });   // a restarted train.py counts from 1 again, maybe on another scene
     $('live-state').textContent = live.errors > 2 ? 'Waiting…' : 'Reconnecting…';
     if (live.errors === 1) toast(`Waiting for live training server at ${live.url} (${error.message})`, true);
   }
@@ -703,7 +695,7 @@ function setCompare(on) {
 
 function lookChanged() {
   const look = activeLook();
-  capacity.update(state.scene.model, look.cap, state.levelMask);
+  capacity.update(state.scene?.model, look.cap, state.levelMask);
   $('capacity-target').textContent = state.compare ? 'left side' : '';
   for (const pill of $('modes').children) pill.setAttribute('aria-checked', pill.dataset.mode === look.mode);
   $('compare').setAttribute('aria-pressed', state.compare);
@@ -715,7 +707,7 @@ function lookChanged() {
 
 function drawLegend() {
   const { mode, cap } = activeLook();
-  const { velocityRange } = state.scene;
+  const velocityRange = state.scene?.velocityRange ?? 1;
   const ramp = (title, low, high) => `<b>${title}</b><div class="ramp" style="background:linear-gradient(to right, ${RAMP})"></div><div class="ends"><span>${low}</span><span>${high}</span></div>`;
   const [near, far] = sort.depthRange;
   const html = {
@@ -788,7 +780,7 @@ function seek(t) {
 }
 
 function stepFrame(delta) {
-  const last = state.scene.frames - 1;
+  const last = timeline.frames - 1;
   seek(((Math.round(state.time * last) + delta) % (last + 1) + last + 1) % (last + 1) / last);
 }
 
@@ -816,13 +808,14 @@ function keysChanged() {
 function goToKey(key) {
   setPlaying(false);
   state.time = key.t;
-  camera.flyTo({ eye: key.eye, q: key.q, fovY: key.fovY, distance: key.distance });
+  camera.flyTo(key);
   wake();
 }
 
 const exportName = () => `${state.scene.name}${state.scene.preset ? `-${state.scene.preset.variant}` : ''}`.replace(/[^\w.-]+/g, '-');
 
 async function exportPng() {
+  if (!state.scene) return;
   const { playing } = state;
   setPlaying(false);
   await settled();
@@ -833,6 +826,7 @@ async function exportPng() {
 
 /** Plays the clip once from t = 0 at the chosen speed and saves it; stopping early keeps what was recorded. */
 async function exportWebm() {
+  if (!state.scene) return;
   const name = `${exportName()}.webm`;
   setPlaying(false);
   state.time = 0;
@@ -960,7 +954,7 @@ function wireInterface() {
   });
   $('speed').addEventListener('change', (event) => { state.speed = Number(event.target.value); });
   $('background').addEventListener('change', (event) => { state.background = event.target.value; wake(); });
-  $('up-axis').addEventListener('change', arrangeScene);
+  $('up-axis').addEventListener('change', () => arrangeScene());
   $('file-input').addEventListener('change', (event) => {
     openFiles([...event.target.files].map((file) => ({ path: file.name, file })));
     event.target.value = '';
@@ -1049,7 +1043,9 @@ wireInterface();
 for (const [name, value] of Object.entries(DISPLAY_DEFAULTS)) setDisplay(name, value);
 for (const [name, on] of Object.entries(state.layers)) setLayer(name, on);
 if (window.innerWidth <= 900) ['left', 'right'].forEach(toggleDock);
-openScene({ name: 'Demo: torus knot', ...createDemoScene() });
+keysChanged();
+select(null);
+lookChanged();
 
 // ?scene=n3dv/sear_steak, ?scene=uniform/n3dv/sear_steak, ?live=http://127.0.0.1:6010, or ?url=...&cameras=...
 const query = new URLSearchParams(location.search);
@@ -1062,4 +1058,6 @@ if (query.has('live')) {
   openPreset(variant, folder, scene);
 } else if (query.has('url')) {
   openRemote(query.get('url').replace(/^.*\/|\.\w+$/g, ''), query.get('url'), query.get('cameras'));
+} else {
+  openPreset('flash4dgs', 'n3dv', 'sear_steak');
 }

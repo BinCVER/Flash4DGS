@@ -16,7 +16,7 @@ python -m http.server 8000      # then open http://localhost:8000
 Any static host works, including GitHub Pages. Opening `index.html` from disk does not, because browsers
 block modules and workers on `file://`.
 
-The studio starts in a procedural 4D scene. From there:
+The studio opens with the released `sear_steak` checkpoint (47 MB). From there:
 
 - **Checkpoints** (left dock) streams any of the 16 released scenes—in both **Flash4DGS** (CPS) and matched
   **Uniform 4DSH** baseline variants (32 checkpoints total)—from
@@ -24,9 +24,13 @@ The studio starts in a procedural 4D scene. From there:
   the camera pose and playback timestamp.
 - **Open / Folder**, or drag and drop, reads local `.npz` / `.ply` / `.splat` / `cameras.json` files or a whole
   Flash4DGS checkpoint folder directly in the browser without uploading data to any server.
-- **Live training** streams 4D Gaussians and prefix-band growth directly from a running `train.py` process
-  (`http://127.0.0.1:6010` by default, or `?live=http://127.0.0.1:6010`), hot-swapping updated splats while
-  keeping the camera pose and playback timestamp.
+- **Live training** streams 4D Gaussians and prefix-band growth directly from a running
+  `train.py --live_port 6010` (or `?live=http://127.0.0.1:6010`), hot-swapping updated splats while keeping the
+  camera pose and playback timestamp.
+- **Live Training Studio** (`train.html`) puts the same stream beside the loss and Test PSNR, the active rows per
+  band, the schedule of R/V audits and every accepted promotion. `train.py` serves it at `http://127.0.0.1:6010/`;
+  opened elsewhere, it connects by itself to a run at that address, or to the one in `train.html?live=<url>`.
+  Without a run it opens local `.npz` / `.ply` files.
 - **Links** open a scene directly: `?scene=n3dv/sear_steak`, `?scene=uniform/n3dv/sear_steak`,
   `?live=http://127.0.0.1:6010`, or `?url=<file>&cameras=<cameras.json>` for files on any CORS-enabled host.
 
@@ -48,7 +52,8 @@ The studio starts in a procedural 4D scene. From there:
 - **Render modes.** RGB, band level, non-DC contribution, drift speed, lifespan, ellipsoids and depth.
 - **Inspector.** Alt+click a Gaussian for its position, opacity, drift, temporal support and coefficient
   norm per band. The viewport shows its 2σ outline and its drift over μ ± 2σ.
-- **Cameras.** Click a rig camera to fly there. `TEST` marks held-out views.
+- **Cameras.** Click a rig camera to fly there. `TEST` marks held-out views. Until you move, the view never shows
+  more than that camera's sensor saw.
 - **Timeline.** Scrub over the number of alive Gaussians, loop or ping-pong, and set camera keyframes for a
   spline flythrough.
 - **Export.** PNG of the current view, or one pass over the clip as WebM. Both leave out the grid and other
@@ -80,6 +85,7 @@ The studio starts in a procedural 4D scene. From there:
 | `js/camera.js` | Camera controller, keyframe path, framing, PNG and WebM capture |
 | `js/app.js` | Studio state, scene input, frame loop, interface wiring |
 | `js/timeline.js`, `js/inspector.js`, `js/gizmo.js` | Timeline, right dock, axis gizmo |
+| `js/train-studio.js` | Live Training Studio: training telemetry, charts and snapshot stream |
 
 ## Verification
 
@@ -91,7 +97,7 @@ This needs Node (tested with version 24) and a Python with NumPy (set `PYTHON` t
 through `loaders.js` and compares `fourd-math.js` with `verify_reference.py`, an independent NumPy version of
 the rasterizer's equations. It checks the baked covariance, drift and temporal variance, and the colour,
 slice and projection of 100 Gaussians across all levels at three times, with a tolerance of 1e-5. It also
-checks the camera rig and the syntax of every module.
+checks the camera rig, the framing of its sensors, the choice among local files and the syntax of every module.
 
 The rendered image was compared with the CUDA rasterizer on `sear_steak`, `cam00`, 1352 × 1014:
 

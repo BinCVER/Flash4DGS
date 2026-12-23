@@ -3,8 +3,8 @@
 const $ = (id) => document.getElementById(id);
 
 export class Timeline {
-  frames = 2;
-  curve = new Uint32Array(2);
+  frames = 300;
+  curve = null;                                            // set once there is a scene
 
   /** Callbacks: seek(t), openKey(key), deleteKey(key). */
   constructor({ seek, openKey, deleteKey }) {
@@ -63,6 +63,7 @@ export class Timeline {
   }
 
   #hover(t) {
+    if (!this.curve) return;
     const alive = this.curve[Math.round(t * (this.curve.length - 1))];
     const crosshair = $('crosshair');
     crosshair.hidden = false;
@@ -72,6 +73,7 @@ export class Timeline {
 
   /** A line rather than an area: the axis runs from the lowest to the highest count, not from zero. */
   #plot() {
+    if (!this.curve) return;
     const canvas = $('sparkline');
     const ratio = window.devicePixelRatio;
     const width = canvas.clientWidth, height = canvas.clientHeight;
