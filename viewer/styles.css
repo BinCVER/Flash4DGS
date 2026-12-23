@@ -493,7 +493,7 @@ input[type="range"]:hover::-webkit-slider-thumb { background: var(--teal); }
 .level > input { grid-area: check; }
 .level > .swatch { grid-area: swatch; }
 .level .bar { grid-area: bar; height: 6px; }
-.level .bar i { display: block; height: 100%; min-width: 1px; border-radius: 0 3px 3px 0; }
+.level .bar i { display: block; width: 0; height: 100%; min-width: 1px; border-radius: 0 3px 3px 0; }
 .level .count, .level .share { font: 11px var(--mono); text-align: right; }
 .level .share { color: var(--ink-2); }
 .level .band { color: var(--ink-3); }

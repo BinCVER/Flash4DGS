@@ -266,6 +266,32 @@ export function loadSplat(buffer) {
   return buildModel(raw);
 }
 
+// ---------------------------------------------------------------- local files
+
+/** What to open among [{ path, file }]: the newest scene and its name, its level map, and the camera rig. */
+export function pickFiles(items) {
+  const named = (pattern) => items.filter(({ path: at }) => pattern.test(at));
+  const iteration = ({ path: at }) => Number(/iteration_(\d+)/.exec(at)?.[1] ?? 0);
+  const newest = (list) => list.sort((a, b) => iteration(b) - iteration(a))[0];
+  const scene = newest(named(/cps_export\.npz$/i)) ?? newest(named(/\.npz$/i)) ?? newest(named(/point_cloud\.ply$/i))
+    ?? newest(named(/\.ply$/i)) ?? named(/\.splat$/i)[0];
+  const [folder, ...inner] = scene?.path.split('/').filter(Boolean) ?? [];
+  const beside = scene?.path.replace(/[^/]*$/, '');
+  const levelFiles = [...named(/prefix_levels\.npy$/i), ...named(/levels[^/]*\.npy$/i)];
+  return {
+    scene, name: inner.length ? folder : folder?.replace(/\.\w+$/, ''),
+    levels: scene ? levelFiles.find(({ path: at }) => at.startsWith(beside)) : levelFiles[0],
+    rig: named(/(^|\/)cameras\.json$/i)[0] ?? named(/\.json$/i)[0],
+  };
+}
+
+/** A picked .npz, .ply (with an optional level map) or .splat -> render model. */
+export async function loadLocal({ path, file }, levels, onProgress) {
+  if (/\.ply$/i.test(path)) return loadPly(file, levels && parseLevels(await levels.file.arrayBuffer()), onProgress);
+  const buffer = await file.arrayBuffer();
+  return /\.splat$/i.test(path) ? loadSplat(buffer) : loadNpz(buffer);
+}
+
 // ---------------------------------------------------------------- cameras
 
 /**

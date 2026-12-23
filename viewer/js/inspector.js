@@ -36,6 +36,7 @@ export class CapacityPanel {
     $('levels').append(...this.rows);
   }
 
+  /** Shows `cap` and `mask`, and what they keep of `model` once there is one. */
   update(model, cap, mask) {
     this.mask = mask;
     const input = $('cap');
@@ -43,18 +44,22 @@ export class CapacityPanel {
     input.style.setProperty('--fill', `${cap * 20}%`);
     $('cap-value').textContent = levelName(cap);
     [...$('cap-ticks').children].forEach((tick, level) => tick.setAttribute('aria-current', level === cap));
+    this.rows.forEach((row, level) => {
+      const shown = Boolean(mask >> level & 1);
+      row.classList.toggle('off', !shown);
+      row.querySelector('input').checked = shown;
+      row.querySelector('.solo').setAttribute('aria-pressed', mask === 1 << level);
+    });
+    if (!model) return;
 
     const stats = capacityStats(model, cap, mask);
     const most = Math.max(...stats.perLevel);
     this.rows.forEach((row, level) => {
-      const count = stats.perLevel[level], shown = Boolean(mask >> level & 1);
-      row.classList.toggle('off', !shown);
+      const count = stats.perLevel[level];
       row.title = `Level ${level}: ${integer(count)} Gaussians with ${PREFIX[level]} coefficient rows each`;
-      row.querySelector('input').checked = shown;
       row.querySelector('.bar i').style.width = `${count / most * 100}%`;
       row.querySelector('.count').textContent = integer(count);
       row.querySelector('.share').textContent = percent(count / model.count);
-      row.querySelector('.solo').setAttribute('aria-pressed', mask === 1 << level);
     });
     const partial = mask !== 63 || cap < model.maxLevel;
     const line = (name, value) => `<div><dt>${name}</dt><dd>${value}</dd></div>`;

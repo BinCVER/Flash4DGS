@@ -2,7 +2,8 @@
 // and canvas capture.
 //
 // Poses use the COLMAP convention: the rotation's columns are right (+x), down (+y) and forward (+z).
-// A pose is { eye, q, fovY, distance }; q = [x, y, z, w] and the orbit pivot is eye + distance * forward.
+// A pose is { eye, q, fovY, distance, aspect }; q = [x, y, z, w] and the orbit pivot is eye + distance * forward.
+// `aspect` is the width / height of the rig sensor the pose sees through, Infinity for a free camera.
 
 import { eigenSymmetric3 } from './fourd-math.js';
 
@@ -68,7 +69,7 @@ const POLE_LIMIT = 0.996;         // |forward . up| at which orbit pitch stops
 const TAP_SLOP = 4;               // CSS pixels a click may wander
 
 export class CameraController {
-  pose = { eye: [0, 0, 0], q: [0, 0, 0, 1], fovY: 0.8, distance: 1 };
+  pose = { eye: [0, 0, 0], q: [0, 0, 0, 1], fovY: 0.8, distance: 1, aspect: Infinity };
   up = [0, 0, 1];
   sceneRadius = 1;
 
@@ -94,10 +95,10 @@ export class CameraController {
     element.addEventListener('pointerup', (event) => {
       const pointer = this.#pointers.get(event.pointerId);
       this.#pointers.delete(event.pointerId);
-      if (pointer && pointer.travel <= TAP_SLOP && event.button === 0) tap(event.offsetX, event.offsetY, event);
+      if (pointer && pointer.travel <= TAP_SLOP && event.button === 0) tap?.(event.offsetX, event.offsetY, event);
     });
     element.addEventListener('pointercancel', (event) => this.#pointers.delete(event.pointerId));
-    element.addEventListener('dblclick', (event) => focus(event.offsetX, event.offsetY));
+    element.addEventListener('dblclick', (event) => focus?.(event.offsetX, event.offsetY));
     element.addEventListener('wheel', (event) => {
       event.preventDefault();
       this.#input({ zoom: event.deltaY * [1, 16, 400][event.deltaMode] * ZOOM_SPEED });
@@ -124,6 +125,11 @@ export class CameraController {
 
   #input(deltas) {
     this.#flight = null;
+    if (this.pose.aspect < Infinity) {                       // leave the rig sensor at the field of view now on screen
+      const { clientWidth, clientHeight } = this.element;
+      const { focal } = this.view(clientWidth, clientHeight);
+      this.pose = { ...this.pose, fovY: 2 * Math.atan(clientHeight / (2 * focal)), aspect: Infinity };
+    }
     for (const [name, delta] of Object.entries(deltas)) this.#pending[name] += delta;
     this.moved();
     this.wake();
@@ -155,12 +161,12 @@ export class CameraController {
     return add(this.pose.eye, this.forward, this.pose.distance);
   }
 
-  /** Pinhole view for a width x height target, in the form the renderer and picker take. */
+  /** Pinhole view for a width x height target. One wider than the rig sensor crops it, never looks past its frustum. */
   view(width, height) {
     const R = this.rotation;
     return {
       eye: this.pose.eye, w2c: [R[0], R[3], R[6], R[1], R[4], R[7], R[2], R[5], R[8]],
-      focal: height / (2 * Math.tan(this.pose.fovY / 2)), width, height,
+      focal: Math.max(height, width / this.pose.aspect) / (2 * Math.tan(this.pose.fovY / 2)), width, height,
     };
   }
 
@@ -217,6 +223,7 @@ export class CameraController {
     this.pose = {
       eye: from.eye.map((v, c) => lerp(v, to.eye[c], eased)), q: slerp(from.q, to.q, eased),
       fovY: lerp(from.fovY, to.fovY, eased), distance: lerp(from.distance, to.distance, eased),
+      aspect: 1 / lerp(1 / from.aspect, 1 / to.aspect, eased),
     };
     if (pivot) this.pose.eye = add(pivot, this.forward, -this.pose.distance);
     if (s < 1) return true;
@@ -229,14 +236,14 @@ export class CameraController {
   snapTo(pose) {
     this.#flight = null;
     for (const name in this.#pending) this.#pending[name] = 0;
-    this.pose = { ...this.pose, ...pose };
+    this.pose = { ...this.pose, aspect: Infinity, ...pose };
     this.wake();
   }
 
   /** Cubic-ease flight. With `pivot`, the camera swings around that point instead of moving straight. */
   flyTo(pose, { pivot, landed } = {}) {
-    this.snapTo({});
-    this.#flight = { from: this.pose, to: { ...this.pose, ...pose }, started: performance.now(), pivot, landed };
+    this.snapTo(this.pose);
+    this.#flight = { from: this.pose, to: { ...this.pose, aspect: Infinity, ...pose }, started: performance.now(), pivot, landed };
   }
 
   /** Moves the orbit pivot to a world point, keeping the viewing direction. */
@@ -259,9 +266,12 @@ export class CameraController {
 }
 
 /** Pose of a cameras.json entry, with the orbit pivot at the depth of `target`. */
-export function rigPose({ eye, rotation, fovY }, target) {
+export function rigPose({ eye, rotation, fovY, width, height }, target) {
   const depth = dot(add(target, eye, -1), [rotation[2], rotation[5], rotation[8]]);
-  return { eye, q: matrixToQuat(rotation), fovY, distance: Math.max(depth, 0.1 * Math.hypot(...add(target, eye, -1))) };
+  return {
+    eye, q: matrixToQuat(rotation), fovY, aspect: width / height || Infinity,
+    distance: Math.max(depth, 0.1 * Math.hypot(...add(target, eye, -1))),
+  };
 }
 
 // ---------------------------------------------------------------- keyframe path
@@ -299,6 +309,7 @@ export class CameraPath {
     return {
       eye: [0, 1, 2].map((c) => spline((key) => key.eye[c])), q: slerp(a.q, b.q, s),
       fovY: lerp(a.fovY, b.fovY, s), distance: lerp(a.distance, b.distance, s),
+      aspect: 1 / lerp(1 / a.aspect, 1 / b.aspect, s),
     };
   }
 }

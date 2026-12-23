@@ -14,7 +14,7 @@
 
 <header class="masthead">
   <div class="brand-group">
-    <a class="brand" href="../">Flash4DGS</a>
+    <a class="brand" href="https://bincver.github.io/Flash4DGS/">Flash4DGS</a>
     <span class="brand-sub">Live Training Studio</span>
     <span class="status-badge" id="status-badge" data-state="idle">Idle</span>
   </div>
@@ -26,8 +26,8 @@
     <button class="btn" type="button" id="btn-snap" disabled>Snapshot Now</button>
     <button class="btn" type="button" id="btn-export" disabled>Export CPS (.npz)</button>
     <nav class="nav" aria-label="Studio navigation">
-      <a href="./">4D Checkpoint Studio</a>
-      <a href="../">Project Page</a>
+      <a href="index.html">4D Checkpoint Studio</a>
+      <a href="https://bincver.github.io/Flash4DGS/">Project Page</a>
     </nav>
   </div>
 </header>
@@ -51,14 +51,20 @@
         <span>Launch live training on a local or SSH-tunneled GPU (<code>ssh -L 6010:127.0.0.1:6010 user@gpu-host</code>):</span>
         <button class="copy-btn" type="button" id="copy-cli">Copy</button>
       </div>
-      <pre id="cli-text">python train.py -s data/N3V/sear_steak -m output/sear_steak --dynamic --backbone flash4dgs --verified_growth --max_band 5 --live_port 6010</pre>
+      <pre id="cli-text">python train.py -s data/N3V/sear_steak -m output/sear_steak --dynamic --backbone fastgs --fastgs_unstride_sh --fastgs_unstride_geometry --fastgs_stock_densify --batch_size 4 --eval -r 2 --iterations 7000 --sh_degree 3 --cache_images_uint8 --data_device cpu --t_init_fraction 0.035 --depth_l1_weight_init 0 --depth_l1_weight_final 0 --csa --csa_storage dense --csa_max_band 5 --csa_pareto_gate loss --csa_probe_every 10 --csa_growth_end_iter 3267 --test_iterations 1900 3300 4700 6100 7000 --save_iterations 7000 --live_port 6010</pre>
+      <div class="cli-local">
+        No run at hand?
+        <button class="btn-pill" type="button" id="open-local">Open Local .npz / .ply</button>
+        <span>A <code>csa_levels.npy</code> and a <code>cameras.json</code> can be selected with it.</span>
+        <input type="file" id="local-files" multiple hidden accept=".npz,.ply,.npy,.splat,.json">
+      </div>
     </div>
   </section>
 
   <!-- 4-Column Hairline Editorial KPI Band (identical style to Project Homepage) -->
   <dl class="stat-row" aria-label="Live training telemetry">
     <div class="stat-cell">
-      <dd id="kpi-iter">0 / —</dd>
+      <dd id="kpi-iter">—</dd>
       <dt>Training Iteration</dt>
       <p id="kpi-speed">Waiting for connection</p>
     </div>
@@ -106,6 +112,17 @@
           <span>Sort <b id="hud-sort">0.0 ms</b></span>
           <span>Snapshot <b id="hud-snap">—</b></span>
         </div>
+        <div class="standby" id="viewport-standby">
+          <div class="standby-card">
+            <span class="standby-tag" id="standby-tag">FLASH4DGS · LIVE STREAM STANDBY</span>
+            <h2>Waiting for <code>train.py --live_port 6010</code></h2>
+            <p>Orbit at 60 FPS once the first 4D Gaussian snapshot streams in.</p>
+            <div class="standby-actions">
+              <button class="btn-pill primary" type="button" id="standby-connect">Connect to :6010</button>
+              <button class="btn-pill" type="button" id="standby-open">Open Local .npz / .ply</button>
+            </div>
+          </div>
+        </div>
       </div>
 
       <div class="transport">
@@ -131,15 +148,16 @@
           <h3>EMA Training Loss</h3>
           <span class="panel-meta" id="loss-range">0.8 L₁ + 0.2 D-SSIM</span>
         </div>
-        <canvas class="chart" id="chart-loss"></canvas>
+        <canvas class="chart" id="chart-loss" role="img" aria-label="EMA training loss over iterations, with accepted band promotions and Test PSNR values"></canvas>
       </div>
 
       <div class="panel">
         <div class="panel-head">
           <h3>Active Non-DC 4DSH Rows (%)</h3>
-          <span class="panel-meta" id="active-range">Verification-gated prefix growth</span>
+          <span class="panel-meta" id="active-range">verification-gated</span>
         </div>
-        <canvas class="chart" id="chart-active"></canvas>
+        <p class="panel-note" id="csa-schedule" title="A candidate band must pass two gates, R and V, on disjoint sets of training views." hidden></p>
+        <canvas class="chart" id="chart-active" role="img" aria-label="Active non-DC rows over iterations, stacked by band, with planned audits and accepted promotions"></canvas>
       </div>
 
       <div class="panel">
@@ -153,8 +171,9 @@
       <div class="panel">
         <div class="panel-head">
           <h3>Verified Growth Milestones</h3>
-          <span class="panel-meta" id="event-count">0 events</span>
+          <span class="panel-meta" id="event-count">0 accepted</span>
         </div>
+        <p class="panel-note" id="last-audit" hidden></p>
         <ul class="event-list" id="event-list">
           <li class="empty">Waiting for verification-gated band activations…</li>
         </ul>
