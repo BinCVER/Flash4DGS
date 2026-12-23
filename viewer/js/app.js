@@ -1,4 +1,4 @@
-// FlashSplat studio: state, scene input, the frame loop and the interface around the viewport.
+// Flash4DGS 4D studio: state, scene input, the frame loop and the interface around the viewport.
 
 import { aliveCurve, eigenSymmetric3, pickSplat, sliceAt } from './fourd-math.js';
 import { fetchBytes, loadLocal, loadNpz, loadPly, loadSplat, parseCameras, parseLevels, pickFiles } from './loaders.js';
@@ -1034,8 +1034,8 @@ function wireInterface() {
   new ResizeObserver(wake).observe(canvas);
 }
 
-window.flashSplatOpenFiles = openFiles;
-window.flashSplatConnectLive = connectLive;
+window.flash4dgsOpenFiles = openFiles;
+window.flash4dgsConnectLive = connectLive;
 
 // ---------------------------------------------------------------- start
 

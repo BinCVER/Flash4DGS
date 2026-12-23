@@ -2,7 +2,7 @@
 //
 //   node verify_math.mjs [checkpoint_dir]
 //
-// checkpoint_dir holds cps_export.npz and cameras_rig.json of sear_steak (default: $FLASHSPLAT_CHECKPOINT).
+// checkpoint_dir holds cps_export.npz and cameras_rig.json of sear_steak (default: $FLASH4DGS_CHECKPOINT).
 // Set $PYTHON to use a specific interpreter; it only needs NumPy.
 
 import { execFileSync, spawnSync } from 'node:child_process';
@@ -17,9 +17,9 @@ import { createDemoScene, loadNpz, parseCameras, pickFiles, readNpz } from './js
 import { CameraController, rigPose } from './js/camera.js';
 
 const HERE = fileURLToPath(new URL('.', import.meta.url));
-const CHECKPOINT = process.argv[2] ?? process.env.FLASHSPLAT_CHECKPOINT;
+const CHECKPOINT = process.argv[2] ?? process.env.FLASH4DGS_CHECKPOINT;
 if (!CHECKPOINT) {
-  console.error('Usage: node verify_math.mjs <checkpoint_dir>  (or set FLASHSPLAT_CHECKPOINT)');
+  console.error('Usage: node verify_math.mjs <checkpoint_dir>  (or set FLASH4DGS_CHECKPOINT)');
   process.exit(2);
 }
 const PYTHON = process.env.PYTHON ?? 'python';
@@ -62,7 +62,7 @@ for (let level = 0; level <= 5; level++) {
 // ---------------------------------------------------------------- reference
 
 const rigText = readFileSync(join(CHECKPOINT, 'cameras_rig.json'), 'utf8');
-const scratch = mkdtempSync(join(tmpdir(), 'flashsplat-'));
+const scratch = mkdtempSync(join(tmpdir(), 'flash4dgs-'));
 const bakedPath = join(scratch, 'baked.f64');
 let reference, bakedReference;
 try {

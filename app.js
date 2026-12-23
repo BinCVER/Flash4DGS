@@ -450,7 +450,7 @@
     sections.forEach((s) => io.observe(s));
   }
 
-  /* ==================== 8. FLASHSPLAT 4D STUDIO EMBED & UPLOAD ==================== */
+  /* ==================== 8. FLASH4DGS 4D STUDIO EMBED & UPLOAD ==================== */
   const studioShell = document.getElementById("studioShell");
   const studioCover = document.getElementById("studioCover");
   const studioFileInput = document.getElementById("studioFileInput");
@@ -472,7 +472,7 @@
       return studioFrame;
     }
     studioFrame = document.createElement("iframe");
-    studioFrame.title = "FlashSplat Interactive 4D Studio";
+    studioFrame.title = "Flash4DGS Interactive 4D Studio";
     studioFrame.allow = "fullscreen";
     studioFrame.src = `viewer/index.html${query}`;
     studioFrame.addEventListener("load", () => {
@@ -493,8 +493,8 @@
 
   function forwardFilesToStudio(items) {
     if (!items.length) return;
-    pendingCall = (win) => win.flashSplatOpenFiles?.(items);
-    if (studioFrame && studioReady && studioFrame.contentWindow?.flashSplatOpenFiles) {
+    pendingCall = (win) => win.flash4dgsOpenFiles?.(items);
+    if (studioFrame && studioReady && studioFrame.contentWindow?.flash4dgsOpenFiles) {
       const fn = pendingCall;
       pendingCall = null;
       fn(studioFrame.contentWindow);
@@ -561,8 +561,8 @@
     const url = (studioLiveUrl?.value || "http://127.0.0.1:6010").trim();
     if (!url) return;
     if (studioFullLink) studioFullLink.href = `viewer/?live=${encodeURIComponent(url)}`;
-    if (studioFrame && studioReady && studioFrame.contentWindow?.flashSplatConnectLive) {
-      studioFrame.contentWindow.flashSplatConnectLive(url);
+    if (studioFrame && studioReady && studioFrame.contentWindow?.flash4dgsConnectLive) {
+      studioFrame.contentWindow.flash4dgsConnectLive(url);
     } else {
       pendingCall = null;
       ensureStudio(`?live=${encodeURIComponent(url)}`);

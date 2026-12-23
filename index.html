@@ -241,7 +241,7 @@
   <!-- ==================== INTERACTIVE 4D WEBGL2 STUDIO (UPLOAD & LIVE TRAINING) ==================== -->
   <section class="wrap band" id="studio">
     <div class="section-heading">
-      <h2>FlashSplat · Interactive 4D Studio &amp; Live Training Viewer</h2>
+      <h2>Flash4DGS · Interactive 4D Studio &amp; Live Training Viewer</h2>
       <p>Upload or drag-and-drop your own Flash4DGS weights (<code>cps_export.npz</code>, <code>point_cloud.ply</code> + <code>prefix_levels.npy</code>, or an entire checkpoint folder) for 100% client-side WebGL2 rendering, stream any of our 32 released checkpoints, or connect directly to a running <code>train.py</code> process to watch 4D Gaussians and prefix bands optimize live.</p>
     </div>
 
@@ -280,7 +280,7 @@
 
     <div class="bibtex" style="margin-top: 16px;">
       <button class="bibtex-copy" type="button" data-copy-target="liveCli">Copy</button>
-      <pre id="liveCli"># Stream live 4D Gaussians &amp; prefix-band growth into FlashSplat while training (zero overhead when disconnected):
+      <pre id="liveCli"># Stream live 4D Gaussians &amp; prefix-band growth into the Flash4DGS Live Training Studio while training (zero overhead when disconnected):
 python train.py -s data/N3V/sear_steak -m output/sear_steak --dynamic --backbone flash4dgs --verified_growth --max_band 5 --live_port 6010
 # Local GPU: click "Connect Live train.py" above (http://127.0.0.1:6010) or open http://127.0.0.1:6010 directly.
 # Remote GPU via SSH: ssh -L 6010:127.0.0.1:6010 user@gpu-server, then connect to http://127.0.0.1:6010 above.</pre>
