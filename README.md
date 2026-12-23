@@ -53,10 +53,6 @@ All standardized numbers below are measured on a single NVIDIA RTX 4090 (24 GB):
 | **Technicolor** (5 scenes) | 2048×1088 | 20k | **33.79** | 0.072 | **1,135** | **211** | **24.2%** | **28.4 min** |
 | **VRU Basketball** (2 scenes) | 1920×1080 | 7k | **29.18** | 0.080 | **875** | **88** | **7.6%** | **8.3 min** |
 
-<p align="center">
-  <img src="assets/fps-breakdown.png" alt="Rendering throughput and storage breakdown on N3DV" width="100%">
-</p>
-
 ---
 
 ## Pretrained Checkpoints (Open Weights)
