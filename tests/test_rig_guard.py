@@ -28,8 +28,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import numpy as np
 import torch
 
-from scene.gaussian_model import GaussianModel
-from utils.graphics_utils import BasicPointCloud
+from flash4dgs.model.gaussian_model import GaussianModel
+from flash4dgs.utils.graphics_utils import BasicPointCloud
 
 
 class _Opt:
@@ -403,9 +403,9 @@ def test_statistics():
     owners = model.rig_guard_prune()[1]["owners"]
     assert len(owners) == 6 and sum(n for _, n in owners) == 8 and owners[0][1] == 2 and owners[-1][1] == 1, owners
 
-    # a rotated camera, its matrix built the way scene/cameras.py builds Camera.world_view_transform; points placed
+    # a rotated camera, its matrix built the way flash4dgs/data/cameras.py builds Camera.world_view_transform; points placed
     # in camera coordinates, so what lies inside the image is known by construction
-    from utils.graphics_utils import getWorld2View2
+    from flash4dgs.utils.graphics_utils import getWorld2View2
     axis = np.array([0.3, -0.5, 0.8]) / np.linalg.norm([0.3, -0.5, 0.8])
     cross = np.array([[0, -axis[2], axis[1]], [axis[2], 0, -axis[0]], [-axis[1], axis[0], 0]])
     rotation = np.eye(3) + math.sin(1.1) * cross + (1 - math.cos(1.1)) * (cross @ cross)    # camera to world
@@ -469,7 +469,7 @@ class _RigScene:
 
 
 def test_cloud_start_and_cameras():
-    from train import rig_cameras, rig_cloud_start
+    from flash4dgs.training.rig import rig_cameras, rig_cloud_start
     torch.manual_seed(13)
     centers = torch.tensor([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]], device="cuda")
 

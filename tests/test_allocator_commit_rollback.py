@@ -7,8 +7,8 @@ import torch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from scene.gaussian_model import GaussianModel
-from utils.fourdsh import rest_coeff_count
+from flash4dgs.model.gaussian_model import GaussianModel
+from flash4dgs.model.fourdsh import rest_coeff_count
 
 
 def _state_for(optimizer, parameter):

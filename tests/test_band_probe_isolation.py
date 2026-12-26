@@ -18,10 +18,10 @@ import torch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-import gaussian_renderer
-from scene.appearance_allocator import CsaTrainingDriver
-from scene.band_probe import PackShProbe
-from utils.fourdsh import rest_coeff_count
+from flash4dgs.rendering import renderer
+from flash4dgs.growth.appearance_allocator import CsaTrainingDriver
+from flash4dgs.growth.band_probe import PackShProbe
+from flash4dgs.model.fourdsh import rest_coeff_count
 
 
 def _options():
@@ -210,15 +210,15 @@ def _run_path(label, storage, packed_rasterizer, device):
     before = _snapshot_grads(gaussians)
     saved_degree = gaussians.active_sh_degree
 
-    old_render = gaussian_renderer.render
-    old_packed_available = gaussian_renderer.PACKED_RASTERIZER_AVAILABLE
-    gaussian_renderer.render = _fake_render
-    gaussian_renderer.PACKED_RASTERIZER_AVAILABLE = packed_rasterizer
+    old_render = renderer.render
+    old_packed_available = renderer.PACKED_RASTERIZER_AVAILABLE
+    renderer.render = _fake_render
+    renderer.PACKED_RASTERIZER_AVAILABLE = packed_rasterizer
     try:
         driver.on_iteration(1, scene=None, gaussians=gaussians)
     finally:
-        gaussian_renderer.render = old_render
-        gaussian_renderer.PACKED_RASTERIZER_AVAILABLE = old_packed_available
+        renderer.render = old_render
+        renderer.PACKED_RASTERIZER_AVAILABLE = old_packed_available
 
     _assert_grads_unchanged(before)
     assert gaussians.active_sh_degree == saved_degree, "probe degree was not restored"

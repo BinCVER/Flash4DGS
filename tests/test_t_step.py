@@ -1,4 +1,4 @@
-"""CPU checks of --t_step_frames (utils/training_resume.py resolve_t_step and apply_t_step, the call train.py makes):
+"""CPU checks of --t_step_frames (flash4dgs/utils/training_resume.py resolve_t_step and apply_t_step, the call train.py makes):
 the Adam step of the temporal centres in frames, and that the earlier rule is left untouched wherever the option
 does not apply.
 
@@ -13,8 +13,8 @@ from types import SimpleNamespace
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from arguments import OptimizationParams
-from utils.training_resume import T_STEP_FRAMES_AUTO, apply_t_step, resolve_t_step
+from flash4dgs.config.arguments import OptimizationParams
+from flash4dgs.utils.training_resume import T_STEP_FRAMES_AUTO, apply_t_step, resolve_t_step
 
 POSITION_LR = 0.00016
 # spatial_lr_scale of the six N3DV scenes (coffee_martini, cook_spinach, cut_roasted_beef, flame_salmon,

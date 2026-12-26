@@ -1,4 +1,4 @@
-"""Contract test for --camera_tone (needs CUDA): scene/camera_tone.py.
+"""Contract test for --camera_tone (needs CUDA): flash4dgs/training/camera_tone.py.
 
 1. At start the gains are zero and a corrected image equals the image.
 2. A step moves the gains down the loss gradient and leaves them at zero mean over the cameras in every channel
@@ -17,7 +17,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import torch
 
-from scene.camera_tone import CameraTone
+from flash4dgs.training.camera_tone import CameraTone
 
 
 def main():

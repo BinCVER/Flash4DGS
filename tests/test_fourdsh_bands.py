@@ -18,9 +18,9 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import numpy as np
 import torch
 
-from scene.gaussian_model import GaussianModel
-from utils.graphics_utils import BasicPointCloud
-from utils.fourdsh import (band_chain, band_rows, rest_coeff_count,
+from flash4dgs.model.gaussian_model import GaussianModel
+from flash4dgs.utils.graphics_utils import BasicPointCloud
+from flash4dgs.model.fourdsh import (band_chain, band_rows, rest_coeff_count,
                              set_band_chain)
 
 
@@ -76,7 +76,7 @@ def make_model(n=512):
 
 def test_chain_arithmetic():
     m = make_model()
-    from scene.appearance_allocator import active_scalars, band_scalars
+    from flash4dgs.growth.appearance_allocator import active_scalars, band_scalars
     assert band_chain() == (3, 5, 7, 16, 16)
     assert [band_rows(l) for l in (1, 2, 3, 4, 5)] == [3, 5, 7, 16, 16]
     assert [rest_coeff_count(d) for d in range(6)] == [0, 3, 8, 15, 31, 47]
@@ -92,7 +92,7 @@ def test_chain_arithmetic():
     # Allocation events evaluate levels + 1 for EVERY point, including points
     # already at the chain cap; the table lookups must saturate, not
     # device-assert (N3DV crash once the first point committed T2).
-    from utils.fourdsh import band_rows_tensor, rest_prefix_tensor
+    from flash4dgs.model.fourdsh import band_rows_tensor, rest_prefix_tensor
     capped_next = torch.tensor([1, 5, 6])
     assert band_rows_tensor(capped_next).tolist() == [3, 16, 16]
     assert rest_prefix_tensor(capped_next).tolist() == [3, 47, 47]
@@ -113,7 +113,7 @@ def test_active_level_decomposition():
 
 
 def make_camera(model, time=0.4):
-    from utils.graphics_utils import getProjectionMatrix
+    from flash4dgs.utils.graphics_utils import getProjectionMatrix
 
     class Cam:
         pass
@@ -135,12 +135,12 @@ def make_camera(model, time=0.4):
 
 
 def test_dense_probe_reaches_temporal_block():
-    from gaussian_renderer import FLASH4DGS_RASTERIZER_AVAILABLE
+    from flash4dgs.rendering.renderer import FLASH4DGS_RASTERIZER_AVAILABLE
     if not FLASH4DGS_RASTERIZER_AVAILABLE:
         print("temporal-block CUDA render sub-test skipped (rasterizer not built; "
               "run: cd rasterizer && python setup.py build_ext --inplace)")
         return
-    from gaussian_renderer import render
+    from flash4dgs.rendering.renderer import render
     m = make_model()
     m.csa_storage = "dense"
     n = m.get_xyz.shape[0]

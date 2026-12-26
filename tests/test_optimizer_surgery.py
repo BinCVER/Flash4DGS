@@ -16,8 +16,7 @@ import torch
 
 sys.path.insert(0, os.getcwd())
 
-import scene  # noqa: F401,E402  (package must load before its submodules)
-from scene.gaussian_model import GaussianModel  # noqa: E402
+from flash4dgs.model.gaussian_model import GaussianModel  # noqa: E402
 
 N, EXT = 7, 3
 

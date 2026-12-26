@@ -30,8 +30,8 @@ import sys
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from utils.fourdsh import BAND_CHAIN_4D, UNIT_BAND, UNIT_RANGES  # noqa: E402
-from utils.ply_io import read_ply  # noqa: E402
+from flash4dgs.model.fourdsh import BAND_CHAIN_4D, UNIT_BAND, UNIT_RANGES  # noqa: E402
+from flash4dgs.utils.ply_io import read_ply  # noqa: E402
 
 MB = lambda b: b / 1024 ** 2
 

@@ -12,12 +12,12 @@ import torch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from utils.camera_utils import loadCam  # noqa: E402
-from utils.fourdsh import real_sh_basis  # noqa: E402
-from utils.graphics_utils import focal2fov  # noqa: E402
-from utils.knn import dist_knn3  # noqa: E402
-from utils.ply_io import read_ply, write_ply  # noqa: E402
-from utils.sh_utils import C0, RGB2SH, eval_sh  # noqa: E402
+from flash4dgs.data.camera_utils import loadCam  # noqa: E402
+from flash4dgs.model.fourdsh import real_sh_basis  # noqa: E402
+from flash4dgs.utils.graphics_utils import focal2fov  # noqa: E402
+from flash4dgs.utils.knn import dist_knn3  # noqa: E402
+from flash4dgs.utils.ply_io import read_ply, write_ply  # noqa: E402
+from flash4dgs.model.sh_utils import C0, RGB2SH, eval_sh  # noqa: E402
 
 
 def _brute_knn3_f64(pts):
@@ -194,11 +194,11 @@ def _assert_exits(fn, *needles):
 def test_review_guards(tmp):
     import argparse
     import train
-    from arguments import OptimizationParams
-    from scripts import prebuild_frame_cache
-    from training.opacity import OpacityController
-    from training.options import validate_training_options
-    from training.resume import reconcile_restored_csa
+    from flash4dgs.config.arguments import OptimizationParams
+    from scripts.data import prebuild_frame_cache
+    from flash4dgs.training.opacity import OpacityController
+    from flash4dgs.training.options import validate_training_options
+    from flash4dgs.training.resume import reconcile_restored_csa
 
     # 1. validate_training_options requires sh_degree == 3.
     _assert_exits(

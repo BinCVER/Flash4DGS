@@ -19,13 +19,13 @@ import torch
 
 sys.path.insert(0, os.getcwd())
 
-import scene  # noqa: F401,E402
-from gaussian_renderer import GaussianModel, render  # noqa: E402
-from render import (configure_render_backend, load_backend_config,  # noqa: E402
-                    load_model_args, resolve_backend_config,
-                    restore_csa_render_state)
-from scene import Scene  # noqa: E402
-from training.options import bind_mip_filters  # noqa: E402
+from flash4dgs.model.gaussian_model import GaussianModel  # noqa: E402
+from flash4dgs.rendering.renderer import render  # noqa: E402
+from flash4dgs.config.arguments import load_model_args  # noqa: E402
+from flash4dgs.rendering.backend import (configure_render_backend, load_backend_config,  # noqa: E402
+                                         resolve_backend_config, restore_csa_render_state)
+from flash4dgs.data.scene import Scene  # noqa: E402
+from flash4dgs.training.options import bind_mip_filters  # noqa: E402
 
 ROWS = [0, 3, 8, 15, 31, 47]
 

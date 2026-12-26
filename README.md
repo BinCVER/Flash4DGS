@@ -45,7 +45,7 @@ The code used for the paper is on the branch [`v1`](https://github.com/BinCVER/F
 
 ## Results
 
-Trained with the launchers in `scripts/` on one RTX 4090. N3DV quality and VRU PSNR are means of 3 seeds, the rest is one run. Training time excludes data loading.
+Trained with the launchers in `scripts/train/` on one RTX 4090. N3DV quality and VRU PSNR are means of 3 seeds, the rest is one run. Training time excludes data loading.
 
 | Scene | Iters | PSNR ↑ | SSIM ↑ | LPIPS ↓ | FPS ↑ | CPS size ↓ | Gaussians | Training ↓ |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -71,19 +71,21 @@ Trained models for all 16 benchmark scenes of the paper are on [🤗 Hugging Fac
 
 ## Repository Structure
 
-| Path | Description |
-|---|---|
-| `train.py`, `render.py`, `metrics.py` | 4D training entry point, held-out view renderer, and offline SSIM / PSNR / VGG16-LPIPS evaluator |
-| `render_backend.py` | Loads `backend_config.json`, resolves the rendering backend and tile multiplier, and restores saved prefix band levels |
-| `training/` | Training-loop controllers: option resolution (`options.py`), densification and pruning (`densify.py`), appearance growth (`growth.py`), opacity schedule (`opacity.py`), rig guard (`rig.py`), camera tone (`tone.py`), run records (`records.py`), checkpoint resume (`resume.py`), and VRAM watchdog (`vram.py`) |
-| `rasterizer/` | Our multi-view 4D CUDA rasterizer (`diff_gaussian_rasterization_batch`, sources in `csrc/`), single-view/frozen wrapper (`batch_render.py`), multi-view training step (`batch_step.py`), and kernel tests |
-| `gaussian_renderer/` | Python rendering and frozen-inference facade over `rasterizer/` |
-| `scene/` | Dynamic scene and camera loaders (`__init__.py`, `cameras.py`, `dataset_readers.py`, `gt_upload.py`), 4D Gaussian model (`gaussian_model.py`, `sh_storage.py`, `sh_packed.py`, `packed_state.py`, `rig_guard.py`), verification-gated growth (`appearance_allocator.py`, `band_probe.py`, `band_agreement.py`), and per-camera tone calibration (`camera_tone.py`) |
-| `arguments/` | CLI option groups (`__init__.py`) and Flash4DGS options and paper aliases (`own_options.py`: `--verified_growth`, `--max_band`, `--probe_views`, `--check_views`, `--audit_views`, `--proposal_radius`, `--tau_rel`) |
-| `utils/` | 4DSH prefix bands (`fourdsh.py`), exact 3-NN initialization (`knn.py`), binary/ASCII PLY I/O (`ply_io.py`), memory-mapped frame cache (`frame_cache.py`), live HTTP viewer bridge (`live_viewer.py`), resume/schedule helpers (`training_resume.py`), and math/loss/SH/camera utilities |
-| `scripts/` | Dataset preparation, 7k/15k/20k training launchers, CPS export (`export_cps_model.py`), active capacity reporting (`report_active_capacity.py`), quality scoring (`score_renders.py`, `score_dssim_sets.py`), and FPS benchmarking (`benchmark_fps.py`) |
-| `viewer/` | Zero-dependency WebGL2 4D studio (`index.html`, `train.html`) for local checkpoints, Hugging Face models, or live `train.py` runs |
-| `tests/` | Unit and CUDA regression tests for 4DSH bands, allocator state isolation, probe isolation, camera tone, rig guard, frame cache, and temporal step sizing |
+```
+train.py, render.py, metrics.py   entry points
+flash4dgs/
+├── config/       command-line options
+├── model/        4D Gaussians, 4DSH bands, Compact Prefix Storage
+├── growth/       the method: band probe, multi-view agreement, verified activation
+├── data/         scenes, cameras, photos, frame cache
+├── rendering/    drawing for training, evaluation and frozen inference
+├── training/     densification, schedules, checkpoints, live viewer server
+└── utils/        losses, geometry, PLY files, nearest neighbours
+rasterizer/       CUDA rasterizer (see its README)
+scripts/          tools that score, export and measure FPS; data/ prepares datasets, train/ holds the launchers
+viewer/           WebGL2 viewer for saved models and live training
+tests/
+```
 
 ---
 
@@ -108,7 +110,7 @@ cd rasterizer && python setup.py build_ext --inplace && cd ..
 Generates a synthetic 64×64 dynamic scene and verifies training, appearance growth (`--csa_start_iter 100` starts it early enough for this short run) and rendering in under a minute:
 
 ```bash
-python scripts/make_smoke_data.py data/smoke
+python scripts/data/make_smoke_data.py data/smoke
 python train.py -s data/smoke -m outputs/smoke --dynamic --backbone flash4dgs \
     --unstride_sh --unstride_geometry --stock_densify --white_background --eval --iterations 400 \
     --verified_growth --max_band 5 --csa_start_iter 100 --growth_end_iter 300 \
@@ -121,17 +123,17 @@ python render.py -m outputs/smoke --skip_train --iteration 400
 ## Dataset Preparation
 
 * **Neural 3D Video** (`coffee_martini`, `cook_spinach`, `cut_roasted_beef`, `flame_salmon`, `flame_steak`, `sear_steak`):
-  `bash scripts/prep_n3v_scene.sh <scene>` extracts 300 frames per camera via `ffmpeg` and writes `transforms_{train,test}.json` (`cam00` held out) under `data/N3V/<scene>/`. Then build the COLMAP initial cloud with `python scripts/n3v_colmap_init.py data/N3V/<scene>` (add `--dense` for dense fusion).
+  `bash scripts/data/prep_n3v_scene.sh <scene>` extracts 300 frames per camera via `ffmpeg` and writes `transforms_{train,test}.json` (`cam00` held out) under `data/N3V/<scene>/`. Then build the COLMAP initial cloud with `python scripts/data/n3v_colmap_init.py data/N3V/<scene>` (add `--dense` for dense fusion).
 * **MeetRoom** (`discussion`, `trimming`, `vrheadset`):
-  `python scripts/prep_meetroom_undistort.py <raw_scene_dir> --out data/meetroom/<scene>` undistorts cameras to a shared pinhole model (`cam00` held out; input and `--out` must be different folders because both use `images/`), followed by `python scripts/n3v_colmap_init.py data/meetroom/<scene> --dense`.
+  `python scripts/data/prep_meetroom_undistort.py <raw_scene_dir> --out data/meetroom/<scene>` undistorts cameras to a shared pinhole model (`cam00` held out; input and `--out` must be different folders because both use `images/`), followed by `python scripts/data/n3v_colmap_init.py data/meetroom/<scene> --dense`.
 * **Technicolor Light-Field** (`Birthday`, `Fabien`, `Painter`, `Theater`, `Train`):
-  `python scripts/prep_technicolor_scene.py <raw_scene_dir> --out data/technicolor/<Scene>` resamples all cameras to a common centred pinhole model across 50 frames (`cam10` held out as `cam00`), followed by `python scripts/n3v_colmap_init.py data/technicolor/<Scene>`.
+  `python scripts/data/prep_technicolor_scene.py <raw_scene_dir> --out data/technicolor/<Scene>` resamples all cameras to a common centred pinhole model across 50 frames (`cam10` held out as `cam00`), followed by `python scripts/data/n3v_colmap_init.py data/technicolor/<Scene>`.
 * **VRU Basketball** (`gz`, `dg`):
   Undistort the 34-camera arc into the MeetRoom pinhole layout (`cam00`, `cam10`, `cam20`, `cam30` held out; first 20 frames via `--num_frames 20`) under `data/vru/<scene>/`.
 * **D-NeRF** (monocular failure-case analysis):
-  `bash scripts/download_dnerf.sh`.
+  `bash scripts/data/download_dnerf.sh`.
 
-Decoded frames are memory-mapped from `~/.cache/flash4dgs-frames` (override with `FLASH4DGS_FRAME_CACHE`), built automatically on first use or ahead of time via `python scripts/prebuild_frame_cache.py <scene_dir>`.
+Decoded frames are memory-mapped from `~/.cache/flash4dgs-frames` (override with `FLASH4DGS_FRAME_CACHE`), built automatically on first use or ahead of time via `python scripts/data/prebuild_frame_cache.py <scene_dir>`.
 
 ---
 
@@ -140,11 +142,11 @@ Decoded frames are memory-mapped from `~/.cache/flash4dgs-frames` (override with
 One launcher per benchmark runs the paper's configuration. Pass `ARM=uniform` to train the matched Uniform 4DSH baseline; trailing flags are forwarded directly to `train.py`:
 
 ```bash
-bash scripts/train_n3dv.sh <scene> [out_root]           # N3DV, 1352x1014 (-r 2), 7k iterations
-bash scripts/train_meetroom.sh <scene> [out_root]       # MeetRoom, 1280x720 (-r 1), 7k iterations
-bash scripts/train_technicolor.sh <Scene> [out_root]    # Technicolor, 2048x1088 (-r 1), 20k iterations
-bash scripts/train_vru.sh <scene> [out_root]            # VRU Basketball, 1920x1080, 20 frames, 7k iterations
-bash scripts/train_dnerf.sh <scene> [out_root]          # D-NeRF, white background, 15k iterations
+bash scripts/train/n3dv.sh <scene> [out_root]           # N3DV, 1352x1014 (-r 2), 7k iterations
+bash scripts/train/meetroom.sh <scene> [out_root]       # MeetRoom, 1280x720 (-r 1), 7k iterations
+bash scripts/train/technicolor.sh <Scene> [out_root]    # Technicolor, 2048x1088 (-r 1), 20k iterations
+bash scripts/train/vru.sh <scene> [out_root]            # VRU Basketball, 1920x1080, 20 frames, 7k iterations
+bash scripts/train/dnerf.sh <scene> [out_root]          # D-NeRF, white background, 15k iterations
 ```
 
 > Runs are not bit-reproducible: two runs with the same seed can differ by up to 0.37 dB on one scene.
@@ -182,11 +184,11 @@ python scripts/benchmark_fps.py <model_dir> --iteration 7000 --cps 1 --frozen 1
 
 ## Using Verified Growth in Your Own Code
 
-Because verification-gated appearance growth conditions on current geometry and motion without requiring surface or motion labels, attaching `VerifiedAppearanceAllocator` (`scene/appearance_allocator.py`) to another Gaussian Splatting codebase requires three hooks:
+Because verification-gated appearance growth conditions on current geometry and motion without requiring surface or motion labels, attaching `VerifiedAppearanceAllocator` (`flash4dgs/growth/appearance_allocator.py`) to another Gaussian Splatting codebase requires three hooks:
 
 1. **DC initialization & prefix masking**: Initialize primitives at `level = 0` (DC only) and zero gradients and Adam moments of rows beyond each primitive's active prefix `l_i`.
-2. **Zero-point next-band probe on `W`**: Evaluate the training loss gradient with respect to the zero-initialized candidate band `l_i + 1` across `|W|` observations (`scene/band_probe.py`), leaving the forward render unchanged.
-3. **Disjoint joint-rendering verification on `R` and `V`**: Render the fixed agreement-scaled proposal (`scene/band_agreement.py`) under `torch.no_grad()` on pairwise disjoint `R` and `V` training views, committing `l_i <- l_i + 1` only when both checks decrease loss by at least `tau_rel`.
+2. **Zero-point next-band probe on `W`**: Evaluate the training loss gradient with respect to the zero-initialized candidate band `l_i + 1` across `|W|` observations (`flash4dgs/growth/band_probe.py`), leaving the forward render unchanged.
+3. **Disjoint joint-rendering verification on `R` and `V`**: Render the fixed agreement-scaled proposal (`flash4dgs/growth/band_agreement.py`) under `torch.no_grad()` on pairwise disjoint `R` and `V` training views, committing `l_i <- l_i + 1` only when both checks decrease loss by at least `tau_rel`.
 
 ---
 

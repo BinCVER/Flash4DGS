@@ -20,7 +20,7 @@ from PIL import Image
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from scene.dataset_readers import readNerfSyntheticInfo
+from flash4dgs.data.dataset_readers import readNerfSyntheticInfo
 
 # ModelParams.extract() absolutises source_path, and the reader relies on that.
 SCENE = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else "data/N3V/sear_steak")

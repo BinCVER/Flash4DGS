@@ -19,8 +19,8 @@ from torch import nn
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from arguments import OptimizationParams
-from scene import GaussianModel
+from flash4dgs.config.arguments import OptimizationParams
+from flash4dgs.model.gaussian_model import GaussianModel
 
 
 def _tiny_model(n=4, sh_degree=3):

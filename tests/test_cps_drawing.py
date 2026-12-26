@@ -8,9 +8,11 @@ import torch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from gaussian_renderer import FLASH4DGS_RASTERIZER_AVAILABLE, GaussianModel, freeze, render
-from utils.general_utils import inverse_sigmoid
-from utils.graphics_utils import getProjectionMatrix
+from flash4dgs.model.gaussian_model import GaussianModel
+
+from flash4dgs.rendering.renderer import FLASH4DGS_RASTERIZER_AVAILABLE, freeze, render
+from flash4dgs.utils.general_utils import inverse_sigmoid
+from flash4dgs.utils.graphics_utils import getProjectionMatrix
 
 GEOM_DC_PARAMS = (
     "_xyz", "_t", "_scaling", "_scaling_t", "_rotation", "_rotation_r", "_opacity", "_features_dc"

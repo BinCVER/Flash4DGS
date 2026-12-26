@@ -23,9 +23,9 @@ from scipy.spatial.transform import Rotation, Slerp
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from gaussian_renderer import render
+from flash4dgs.rendering.renderer import render
 from scripts.benchmark_fps import load_model
-from utils.graphics_utils import getWorld2View2
+from flash4dgs.utils.graphics_utils import getWorld2View2
 
 
 def poses_from_json(path):

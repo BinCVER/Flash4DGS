@@ -11,7 +11,7 @@ import torch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from utils.training_resume import (
+from flash4dgs.utils.training_resume import (
     capture_camera_stack,
     capture_rng_state,
     restore_camera_stack,

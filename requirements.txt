@@ -10,7 +10,7 @@ pynvml
 lpips
 opencv-python
 scikit-image
-pycolmap  # only needed by scripts/n3v_colmap_init.py and scripts/prep_meetroom_undistort.py
+pycolmap  # only needed by scripts/data/n3v_colmap_init.py and scripts/data/prep_meetroom_undistort.py
 
 # Build dependency for: cd rasterizer && python setup.py build_ext --inplace
 setuptools

@@ -22,52 +22,53 @@ try:
 except ImportError:
     SummaryWriter = None
 
-from arguments import ModelParams, OptimizationParams, PipelineParams
-from arguments.own_options import CLI_OWN_OPTIONS
-from scene import GaussianModel, Scene
-from scene.gt_upload import load_gt
-from gaussian_renderer import (
+from flash4dgs.config.arguments import ModelParams, OptimizationParams, PipelineParams
+from flash4dgs.config.own_options import CLI_OWN_OPTIONS
+from flash4dgs.model.gaussian_model import GaussianModel
+from flash4dgs.data.scene import Scene
+from flash4dgs.data.gt_upload import load_gt
+from flash4dgs.rendering.renderer import (
     BUILD_RASTERIZER_CMD,
     FLASH4DGS_NATIVE_SH_MAX_DEGREE,
     FLASH4DGS_PER_GAUSSIAN_SH_AVAILABLE,
     render,
     require_rasterizer,
 )
-from training.densify import DensificationController
-from training.growth import (
+from flash4dgs.training.densify import DensificationController
+from flash4dgs.training.growth import (
     GrowthController,
     freeze_appearance_only,
     init_csa_levels,
     log_init_state_hash,
 )
-from training.opacity import OpacityController
-from training.options import (
+from flash4dgs.training.opacity import OpacityController
+from flash4dgs.training.options import (
     bind_mip_filters,
     resolve_schedule_options,
     resolve_sh_and_schedule,
     validate_training_options,
 )
-from training.records import (
+from flash4dgs.training.records import (
     LossRecorder,
     append_run_resolved,
     keep_tb_file_open,
     write_run_records,
 )
-from training.resume import (
+from flash4dgs.training.resume import (
     build_training_state,
     check_restored_t_lr,
     load_checkpoint_payload,
     reconcile_restored_csa,
     restore_camera_pool_and_rng,
 )
-from training.rig import RigGuard, rig_cameras, rig_cloud_start, rig_not_fixed
-from training.tone import CameraToneController
-from training.vram import VramWatchdog
-from utils.general_utils import safe_state
-from utils.image_utils import psnr
-from utils.live_viewer import LiveViewerServer
-from utils.loss_utils import l1_loss
-from utils.training_resume import apply_t_step
+from flash4dgs.training.rig import RigGuard, rig_cameras, rig_cloud_start, rig_not_fixed
+from flash4dgs.training.tone import CameraToneController
+from flash4dgs.training.vram import VramWatchdog
+from flash4dgs.utils.general_utils import safe_state
+from flash4dgs.utils.image_utils import psnr
+from flash4dgs.training.live_viewer import LiveViewerServer
+from flash4dgs.utils.loss_utils import l1_loss
+from flash4dgs.utils.training_resume import apply_t_step
 
 
 def _build_parser() -> Tuple[argparse.ArgumentParser, ModelParams, OptimizationParams, PipelineParams]:

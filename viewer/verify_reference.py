@@ -29,7 +29,7 @@ def rotors_cuda(left, right):
 
 
 def rotors_training(left, right):
-    """build_rotation_4d of utils/general_utils.py: M_l * M_r with both axes flipped."""
+    """build_rotation_4d of flash4dgs/utils/general_utils.py: M_l * M_r with both axes flipped."""
     a, b, c, d = left.T
     p, q, r, s = right.T
     m_l = np.array([[a, -b, -c, -d], [b, a, -d, c], [c, d, a, -b], [d, -c, b, a]]).transpose(2, 0, 1)

@@ -11,7 +11,7 @@ import numpy as np
 import torch
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-from utils.graphics_utils import getProjectionMatrix, getWorld2View2, focal2fov  # noqa: E402
+from flash4dgs.utils.graphics_utils import getProjectionMatrix, getWorld2View2, focal2fov  # noqa: E402
 
 rng = np.random.default_rng(0)
 W, H, f, cx, cy = 2048, 1088, 2351.3, 1027.6, 587.9

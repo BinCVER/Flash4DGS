@@ -1,4 +1,4 @@
-"""Offline evaluation renderer CLI, model-argument loader, and render-backend re-exports."""
+"""Render the training and test views of a trained model."""
 
 from argparse import ArgumentParser
 import os
@@ -8,43 +8,18 @@ from PIL import Image
 import torch
 from tqdm import tqdm
 
-from arguments import ModelParams, PipelineParams, get_combined_args
-from gaussian_renderer import GaussianModel, render, require_rasterizer
-from render_backend import (
-    BACKEND_CONFIG_FILENAME,
+from flash4dgs.config.arguments import ModelParams, PipelineParams, get_combined_args
+from flash4dgs.model.gaussian_model import GaussianModel
+from flash4dgs.rendering.renderer import render, require_rasterizer
+from flash4dgs.rendering.backend import (
     configure_render_backend,
     load_backend_config,
     resolve_backend_config,
     restore_csa_render_state,
-    restore_prefix_render_state,
 )
-from scene import Scene
-from training.options import bind_mip_filters
-from utils.general_utils import safe_state
-
-__all__ = [
-    "BACKEND_CONFIG_FILENAME",
-    "configure_render_backend",
-    "load_backend_config",
-    "load_model_args",
-    "resolve_backend_config",
-    "restore_csa_render_state",
-    "restore_prefix_render_state",
-]
-
-
-def load_model_args(model_dir, prog="render.py"):
-    """Load saved cfg_args from model_dir and return extracted (model_params, pipeline_params)."""
-    saved_argv = sys.argv
-    sys.argv = [prog, "-m", model_dir]
-    try:
-        parser = ArgumentParser(description="Model parameter loader")
-        model = ModelParams(parser, sentinel=True)
-        pipeline = PipelineParams(parser)
-        combined = get_combined_args(parser)
-    finally:
-        sys.argv = saved_argv
-    return model.extract(combined), pipeline.extract(combined)
+from flash4dgs.data.scene import Scene
+from flash4dgs.training.options import bind_mip_filters
+from flash4dgs.utils.general_utils import safe_state
 
 
 def _save_rgb_png(tensor, out_path):

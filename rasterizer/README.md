@@ -1,6 +1,6 @@
 # Batch rasterizer for 4D Gaussians
 
-Multi-view 4D Gaussian CUDA rasterizer (`diff_gaussian_rasterization_batch`) used by Flash4DGS for training, evaluation, and inference. It draws up to 4 views of a training step in a single pass and returns gradients of the raw 4D parameters. It also draws single views with gradients (`batch_render.render`), counts the pixels that blend each Gaussian (`count_blended`), supports the 2D and 3D Mip filters, and provides a frozen draw for inference (`batch_render.freeze`). `train.py` and `gaussian_renderer/` use this module directly.
+Multi-view 4D Gaussian CUDA rasterizer (`diff_gaussian_rasterization_batch`) used by Flash4DGS for training, evaluation, and inference. It draws up to 4 views of a training step in a single pass and returns gradients of the raw 4D parameters. It also draws single views with gradients (`batch_render.render`), counts the pixels that blend each Gaussian (`count_blended`), supports the 2D and 3D Mip filters, and provides a frozen draw for inference (`batch_render.freeze`). `train.py` and `flash4dgs/rendering/` use this module directly.
 
 The blending core (tile binning, sorting, FP16 blending, and its backward pass) comes from [InstantGS](https://github.com/jonggul2/InstantGS), commit `e2a14b9` (Apache-2.0). The 4D projection with its derivatives, the 4DSH colours, the pixel counting, and the Python wrappers were written for this project. The thresholds (temporal cutoff `0.05`, near plane `0.2`, default `0.3` px filter, tile test with `compact_box_mult`, alpha limits `1/255` and `0.99`, stop transmittance `1e-4`) are those of the paper's kernel, so models trained with either one can be drawn with the other.
 
@@ -26,7 +26,7 @@ Additional entry points:
 - `batch.count_blended(images, mask)`: per-view count of marked pixels in which each Gaussian was blended (`int32 (views, P)`), before `backward()`.
 - `batch.drawn(images)`: per-view visibility mask of each Gaussian (`bool (views, P)`), before `backward()`.
 - `batch.release()`: synchronizes, frees cached device buffers, forgets the learned pair capacity, and clears unread faults.
-- `batch_render.render(camera, model, pipe, background, ...)`: single-view draw with the signature and return dictionary of `gaussian_renderer.render`, including `override_color`, pruning counts (`metric_map`, `get_flag`), and allocator probes (`csa_probe_next_band`). Works with `loss.backward()` and `torch.autograd.grad` for dense, compact, and packed SH storage.
+- `batch_render.render(camera, model, pipe, background, ...)`: single-view draw with the signature and return dictionary of `flash4dgs.rendering.renderer.render`, including `override_color`, pruning counts (`metric_map`, `get_flag`), and allocator probes (`csa_probe_next_band`). Works with `loss.backward()` and `torch.autograd.grad` for dense, compact, and packed SH storage.
 - `batch_render.freeze(model, pipe, background, ...)`: prepares static model tensors once (packing active SH rows when given a dense model with levels) and returns an autograd-free `render_one(camera)` callable.
 - `batch_step.BatchStep`: runs one multi-view training step (`L1 + fused-ssim`), splitting batches larger than `MAX_VIEWS` (4) into parts of at most 4 whose gradients and statistics are accumulated. Supports `uint8` or `float32` ground-truth photos, optional `alpha_mask`, per-camera `camera_tone`, and dense, compact, or packed SH storage. Requires `fused-ssim`.
 
@@ -42,7 +42,7 @@ python rasterizer/test_render_contract.py    # CPU only, no built kernel needed
 python rasterizer/test_kernel.py             # GPU (CC >= 8.0), built kernel, and fused-ssim
 ```
 
-`setup.py` builds the `diff_gaussian_rasterization_batch` package (`diff_gaussian_rasterization_batch._C`) in place; `gaussian_renderer/__init__.py` adds `rasterizer/` to `sys.path` automatically.
+`setup.py` builds the `diff_gaussian_rasterization_batch` package (`diff_gaussian_rasterization_batch._C`) in place; `flash4dgs/rendering/renderer.py` adds `rasterizer/` to `sys.path` automatically.
 
 `test_render_contract.py` checks `batch_render`, `camera_views`, and `BatchStep` on CPU against a small differentiable stand-in. `test_kernel.py` runs 18 CUDA checks (pass check names on the command line to run a subset) against a double-precision reference renderer: multi-view, lens/size, thin-splat, crowd/opaque/deep-tile, lifetime, and large-splat precision; depth ordering and `depth_scale` invariance; densification statistics; blended pixel counts and camera layouts; 2D and 3D Mip filters; render/freeze settings; packed CSR storage; frozen lifecycle; pair-room overflow recovery; memory growth and OOM cleanup; empty scenes; error handling and crowd limits; and `BatchStep`.
 

@@ -53,7 +53,7 @@ active rows from the CPS buffer.  It needs a Flash4DGS rasterizer build with
 CPS layout support; models without levels (Uniform 4DSH) store every row and
 stay dense.
 
---frozen 1 draws through gaussian_renderer.freeze_flash4dgs_render
+--frozen 1 draws through renderer.freeze_flash4dgs_render
 (rasterizer/batch_render.freeze): static model inputs (detached
 contiguous raw parameters with scaling_modifier applied, active SH rows packed
 into CPS order when given dense storage with levels, background tuple, 3D/2D
@@ -77,13 +77,13 @@ import torch
 
 sys.path.insert(0, os.getcwd())
 
-import scene  # noqa: F401,E402  (package must load before its submodules)
-from gaussian_renderer import GaussianModel, render  # noqa: E402
-from render import (configure_render_backend, load_backend_config,  # noqa: E402
-                    load_model_args, resolve_backend_config,
-                    restore_csa_render_state)
-from scene import Scene  # noqa: E402
-from training.options import bind_mip_filters  # noqa: E402
+from flash4dgs.model.gaussian_model import GaussianModel  # noqa: E402
+from flash4dgs.rendering.renderer import render  # noqa: E402
+from flash4dgs.config.arguments import load_model_args  # noqa: E402
+from flash4dgs.rendering.backend import (configure_render_backend, load_backend_config,  # noqa: E402
+                                         resolve_backend_config, restore_csa_render_state)
+from flash4dgs.data.scene import Scene  # noqa: E402
+from flash4dgs.training.options import bind_mip_filters  # noqa: E402
 
 
 def load_model(model_dir, iteration):
@@ -108,7 +108,7 @@ def load_model(model_dir, iteration):
 def pack_for_render(gaussians):
     """Keep only the active coefficient rows resident (CPS); False if the
     model has no per-Gaussian prefix levels and therefore stays dense."""
-    from gaussian_renderer import FLASH4DGS_CPS_AVAILABLE
+    from flash4dgs.rendering.renderer import FLASH4DGS_CPS_AVAILABLE
     if not FLASH4DGS_CPS_AVAILABLE:
         sys.exit("[fps] --cps 1 needs the rasterizer built "
                  "(run: cd rasterizer && python setup.py build_ext --inplace)")
@@ -121,7 +121,7 @@ def pack_for_render(gaussians):
 def frozen_render_fn(gaussians, pipe, background):
     """Render closure of the inference path: the model is bound once, a call
     passes the camera and returns the image."""
-    from gaussian_renderer import (FLASH4DGS_INFERENCE_AVAILABLE,
+    from flash4dgs.rendering.renderer import (FLASH4DGS_INFERENCE_AVAILABLE,
                                    freeze_flash4dgs_render)
     if not FLASH4DGS_INFERENCE_AVAILABLE:
         sys.exit("[fps] --frozen 1 needs the rasterizer built "
@@ -185,7 +185,7 @@ def ex4dgs_render_fn(gaussians, pipe, views, background, kernel_size=0.1,
                      min_depth=0.2, max_depth=300.0):
     """Render closure through Ex4DGS's rasterizer, mirroring its render().
 
-    Ex4DGS (gaussian_renderer/__init__.py) conditions its Gaussians on the
+    Ex4DGS (its gaussian_renderer/__init__.py) conditions its Gaussians on the
     frame time in Python, lets the kernel evaluate the angular SH, allocates
     the screen-space, flow and sub-pixel buffers per frame, and calls
     diff_gaussian_rasterization_df (its fork of the mip-splatting kernel) with
@@ -208,7 +208,7 @@ def ex4dgs_render_fn(gaussians, pipe, views, background, kernel_size=0.1,
     from diff_gaussian_rasterization_df import (
         GaussianRasterizationSettings as DFSettings,
         GaussianRasterizer as DFRasterizer)
-    from utils.general_utils import build_scaling_rotation_4d, strip_symmetric
+    from flash4dgs.utils.general_utils import build_scaling_rotation_4d, strip_symmetric
 
     pc = gaussians
     duration = float(pc.time_duration[1] - pc.time_duration[0])

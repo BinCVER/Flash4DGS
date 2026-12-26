@@ -19,9 +19,8 @@ import torch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-import scene  # noqa: E402,F401  (package must load before its submodules)
-from scene.dataset_readers import sceneLoadTypeCallbacks  # noqa: E402
-from utils.camera_utils import cameraList_from_camInfos, loadCam  # noqa: E402
+from flash4dgs.data.dataset_readers import sceneLoadTypeCallbacks  # noqa: E402
+from flash4dgs.data.camera_utils import cameraList_from_camInfos, loadCam  # noqa: E402
 
 # ModelParams.extract() absolutizes source_path before any reader sees it, and
 # dataset_readers joins it twice; mirror that here or the second join breaks.

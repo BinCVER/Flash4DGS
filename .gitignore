@@ -8,8 +8,8 @@ dist/
 .venv/
 .vscode/
 .idea/
-data/
-outputs/
+/data/
+/outputs/
 checkpoints/
 tensorboard_3d/
 screenshots/

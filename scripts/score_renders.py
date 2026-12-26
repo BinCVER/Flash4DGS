@@ -20,7 +20,7 @@ import torch
 from PIL import Image
 
 sys.path.insert(0, os.getcwd())
-from utils.loss_utils import ssim  # noqa: E402
+from flash4dgs.utils.loss_utils import ssim  # noqa: E402
 
 
 def load_pair(args):

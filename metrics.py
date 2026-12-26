@@ -10,8 +10,8 @@ from PIL import Image
 import torch
 from tqdm import tqdm
 
-from utils.image_utils import psnr
-from utils.loss_utils import ssim
+from flash4dgs.utils.image_utils import psnr
+from flash4dgs.utils.loss_utils import ssim
 
 
 def _load_rgb_tensor(img_path, device):

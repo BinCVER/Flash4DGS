@@ -33,8 +33,8 @@ from fused_ssim import fused_ssim  # noqa: E402
 
 import batch_render  # noqa: E402
 from batch_step import BatchStep, add_densification_stats, step_gradients  # noqa: E402
-from scene.gaussian_model import GaussianModel  # noqa: E402
-from utils.graphics_utils import getProjectionMatrix  # noqa: E402
+from flash4dgs.model.gaussian_model import GaussianModel  # noqa: E402
+from flash4dgs.utils.graphics_utils import getProjectionMatrix  # noqa: E402
 
 NAMES = ("_xyz", "_t", "_scaling", "_scaling_t", "_rotation", "_rotation_r", "_opacity", "_features_dc")
 BACKGROUND = torch.tensor([0.1, 0.4, 0.8], dtype=torch.float32, device="cuda")
