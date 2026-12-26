@@ -101,7 +101,7 @@ def freeze_appearance_only(gaussians, opt, appearance_only):
 
 def create_growth_driver(opt, gaussians, pipe, background, model_path, scene,
                          first_iter, checkpoint, checkpoint_driver_state):
-    """Construct, restore and configure AppearanceGrowthDriver when dynamic CSA is active."""
+    """Construct and restore AppearanceGrowthDriver when dynamic CSA is active."""
     if not (bool(opt.csa) and int(opt.csa_uniform_level) < 0):
         return None
     from flash4dgs.growth.appearance_allocator import AppearanceGrowthDriver
@@ -109,14 +109,12 @@ def create_growth_driver(opt, gaussians, pipe, background, model_path, scene,
         opt, gaussians, pipe, background, model_path, train_test_exp=False)
     if checkpoint_driver_state is not None:
         sh_driver.load_state_dict(checkpoint_driver_state)
-        sh_driver.validate_active_trial_model(gaussians)
     else:
         if sh_driver.probe_batch_mode == "frozen":
             sh_driver.align_fresh_start_after(first_iter)
         if checkpoint is not None:
             print("[Flash4DGS] warning: legacy checkpoint has no allocator state; "
                   "budget/probe/patience resume from defaults")
-    sh_driver.configure_scene(scene)
     if sh_driver.probe_batch_mode == "frozen" and checkpoint is None:
         # Planned allocation events (state independent), saved for the record.
         plan, it = [], int(sh_driver.next_frozen_probe_iter)

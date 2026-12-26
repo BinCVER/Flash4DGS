@@ -145,8 +145,6 @@ class DensificationController:
                      radii, size_threshold, over_cap, sh_driver=None,
                      on_after_densify=None):
         """Execute stock or FastGS VCD/VCP densification and notify the SH driver and VRAM watchdog."""
-        if sh_driver is not None:
-            sh_driver.assert_topology_safe(iteration, "densification/prune")
         # Over the ceiling with --densify_cap_growth_only: no gradient passes an
         # infinite threshold, so clone and split select nothing and only the prune runs.
         grow_thresh = (float("inf") if (over_cap and self.cap_growth_only)
@@ -184,8 +182,6 @@ class DensificationController:
         # returned keep mask.
         if iteration not in self.fastgs_final_prune_iterations:
             return
-        if sh_driver is not None:
-            sh_driver.assert_topology_safe(iteration, "FastGS final prune")
         from flash4dgs.training.fast_utils import compute_gaussian_score_fastgs, sampling_cameras
         cams = sampling_cameras(list(scene.getTrainCameras()))
         _, pruning_score = compute_gaussian_score_fastgs(

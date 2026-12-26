@@ -342,8 +342,6 @@ class RigGuard:
                 and iteration < opt.iterations \
                 and ((iteration + 1) % self.interval == 0
                      or iteration == opt.iterations - 1):
-            if sh_driver is not None:
-                sh_driver.assert_topology_safe(iteration, "rig guard prune")
             keep_mask, removed = gaussians.rig_guard_prune()
             if keep_mask is not None:
                 for key in ("near", "sweep", "outside", "between", "opacity"):

@@ -165,7 +165,7 @@ def validate_csa_options(dataset, opt, gaussians, appearance_only, dynamic_csa,
                 or str(opt.csa_probe_stat) != "cross" \
                 or str(opt.csa_probe_batch) != "frozen":
             sys.exit("--csa_pareto_gate epsilon requires "
-                     "--csa_allocator v4/probation --csa_objective train "
+                     "--csa_allocator v4 --csa_objective train "
                      "--csa_probe_stat cross --csa_probe_batch frozen "
                      "with the ordinary 3DGS loss")
         if str(opt.csa_allocator) == "v4" \
@@ -199,7 +199,7 @@ def validate_csa_options(dataset, opt, gaussians, appearance_only, dynamic_csa,
         and int(opt.csa_start_iter) < int(opt.densify_until_iter)
     )
     if topology_overlap and not online_growth:
-        sys.exit("only monotone non-warm v4/probation CSA may overlap "
+        sys.exit("only monotone non-warm v4 CSA may overlap "
                  "topology-changing densification; exchange/warm-start need "
                  "csa_start_iter >= densify_until_iter")
     if topology_overlap and str(opt.csa_storage) != "dense":

@@ -4,10 +4,7 @@
 #
 # Screening uses the exact signed renderer-aware directional response
 # (Eq. drs-v4) and promotion utilities come from counterfactual re-renders
-# (Eq. activation-gain-v4).  Three allocators (opt.csa_allocator):
-#   "probation": validated stagewise SH growth (VSSG) — DRS schedules a
-#     zero-initialized adjacent-band cohort, isolated compact Adam trains only
-#     that band, and fixed directional S/G/V gates commit or roll it back.
+# (Eq. activation-gain-v4).  Two allocators (opt.csa_allocator):
 #   "v4" (default): monotone growth per method_v4.tex — proposals filtered by
 #     the lambda_sh net utility (Eq. net-utility-v4), committed only after the
 #     joint held-out check (Eq. joint-check-v4); no demotion, no hard budget.
@@ -34,19 +31,7 @@ import torch
 from flash4dgs.data.cameras import load_gt
 from flash4dgs.growth.band_probe import ZeroPointBandProbe
 from flash4dgs.growth.band_agreement import (
-    _probation_view_key,
-    compact_pareto_gradient,
-    directional_crossfit_pareto,
-    gate_numeric_floors,
     joint_change,
-    normalized_pareto_gradient_rows,
-    pareto_metric_components,
-    probation_gate_accept,
-    probation_gate_metrics,
-    probation_owner_influence,
-    probation_simpson_path_utility,
-    render_compact_trial,
-    score_native_degree_candidates_standard_loss,
     score_candidates,
     virtual_promotion_updates,
 )
@@ -54,25 +39,6 @@ from flash4dgs.model.fourdsh import (UNIT_KEY0, UNIT_K, UNIT_L, UNIT_NAMES, UNIT
     UNIT_ROWS, NUM_UNITS, unit_admissible, unit_cover_levels)
 from flash4dgs.model.fourdsh import (band_chain, band_rows, band_rows_tensor,
     rest_coeff_count, rest_prefix_tensor)
-from flash4dgs.utils.training_resume import (
-    scheduled_densification_iterations,
-    scheduled_fastgs_final_prunes,
-)
-
-
-PROBATION_PROBE_SEMANTICS = "batch_frozen_distinct_v1"
-PROBATION_ADAM_TIME_SEMANTICS = "per_camera_dense_zero_grad_v2"
-PROBATION_PROPOSAL_SEMANTICS = \
-    "ordered_cross_adam1_with_euclidean_reliability_v1"
-PROBATION_ACCEPTANCE_SEMANTICS = \
-    "standard_loss_s_fp32_interval_rank_strict_both_no_grad_geometric_prefix_v4"
-PROBATION_SCHEDULER_SEMANTICS = \
-    "single_frontier_least_tested_high_band_tie_v3"
-PROBATION_MODAL_TAIL_SEMANTICS = "rotation_invariant_modal_tail_v1"
-PROBATION_GATE_CERTIFICATE_SEMANTICS = \
-    "alternating_fps_directional_crossfit_lcb_v1"
-DUAL_PROBE_SEMANTICS = \
-    "frozen_disjoint_logmse_dssim_cross_owner_mgda_bandfair_v2"
 
 
 def band_scalars(l):
@@ -87,22 +53,6 @@ def active_scalars(levels):
     """C(d) = sum_i 3 * rest_rows(d_i) from a levels tensor."""
     lv = levels.long()
     return int((3 * rest_prefix_tensor(lv)).sum().item())
-
-
-def dual_probe_partition(num_views):
-    """Deterministically split one frozen W batch without extra renders.
-
-    Alternating positions reduce any ordering bias in the sampled camera list.
-    Each objective needs at least two views for its own cross U-statistic.
-    """
-    num_views = int(num_views)
-    if num_views < 4 or num_views % 2 != 0:
-        raise ValueError(
-            "dual-cross W must contain an even number of at least four views")
-    return (
-        tuple(range(0, num_views, 2)),
-        tuple(range(1, num_views, 2)),
-    )
 
 
 def opportunity_fair_target_band(
@@ -203,16 +153,6 @@ def epsilon_pareto_accept(
     }
 
 
-
-
-
-
-
-
-
-
-
-
 def finite_json(value):
     """Recursively replace non-finite floats before strict JSON serialization."""
     if isinstance(value, float):
@@ -222,14 +162,6 @@ def finite_json(value):
     if isinstance(value, (list, tuple)):
         return [finite_json(item) for item in value]
     return value
-
-
-
-
-
-
-
-
 
 
 @torch.no_grad()
@@ -260,8 +192,7 @@ def linear_promo_gain(gbar, updates):
         g = gbar[owner_idx, : band_rows(band), :]
         gain = -(g * delta).sum(dim=(1, 2))
         values.update(zip(owners, gain.tolist()))
-    # Preserve the input proposal order for historical runs and deterministic
-    # tie handling in the optional prefix gate.
+    # Preserve the input proposal order for historical runs.
     return {i: float(values[i]) for i in updates}
 
 
@@ -484,7 +415,6 @@ class VerifiedAppearanceAllocator:
             getattr(opt, "depth_l1_weight_init", 0.0))
         self.depth_l1_weight_final = float(
             getattr(opt, "depth_l1_weight_final", 0.0))
-        self.gate_backoff = bool(getattr(opt, "csa_gate_backoff", False))
         # Controls: random matched trajectory / no held-out verification.
         self.random_identities = bool(getattr(opt, "csa_random_identities", False))
         self.skip_verification = bool(getattr(opt, "csa_skip_verification", False))
@@ -524,17 +454,12 @@ class VerifiedAppearanceAllocator:
         self.probe = ZeroPointBandProbe(
             num_points, num_sketches=sketches, device=device,
             max_band=self.max_band)
-        # PSNR/SSIM are gate-only metrics.  The live controller owns exactly
-        # one probe accumulator driven by the configured 3DGS training loss.
-        self.probe_aux = None
         self.window_views = int(opt.csa_window_views)
         self.min_views = int(opt.csa_min_views)
         self.probe_coherence_min = float(
             getattr(opt, "csa_probe_coherence_min", 0.0))
-        self.modal_tail = bool(getattr(opt, "csa_modal_tail", False))
         self.shortlist = int(opt.csa_shortlist)
         self.demo_pool_size = int(opt.csa_demo_pool)
-        self.screen_views = int(getattr(opt, "csa_screen_views", 0))
         self.refine_views = int(opt.csa_refine_views)
         self.verify_views = int(opt.csa_verify_views)
         self.eta_p = float(opt.csa_eta_p)
@@ -552,33 +477,6 @@ class VerifiedAppearanceAllocator:
         self._screen_trace = {}
         self.last_promo_iter = torch.full((num_points,), -10 ** 9, dtype=torch.long,
                                           device=self.device)
-        # VSSG keeps all row-owned state here so topology callbacks and
-        # checkpoint validation cannot silently detach it from its Gaussian.
-        # Old allocator modes allocate none of these tensors and retain their
-        # historical behavior and memory footprint.
-        self.probation_steps = int(getattr(opt, "csa_probation_steps", 64))
-        self.probation_cohort = int(getattr(opt, "csa_probation_cohort", 8192))
-        self.probation_beta = float(getattr(opt, "csa_probation_beta", 0.25))
-        self.probation_dwell = int(getattr(opt, "csa_probation_dwell", 64))
-        self.probation_retry = int(getattr(opt, "csa_probation_retry", 512))
-        self.probation_lr = float(getattr(opt, "csa_probation_lr", 0.0))
-        self.probation_selector = str(
-            getattr(opt, "csa_probation_selector", "probe"))
-        self.tangent_endpoints = str(
-            getattr(opt, "csa_tangent_endpoints", "path"))
-        self.path_max_passes = int(
-            getattr(opt, "csa_path_max_passes", 3))
-        self.purify_steps = int(getattr(opt, "csa_purify_steps", 0))
-        self.purify_lr_scale = float(
-            getattr(opt, "csa_purify_lr_scale", 0.25))
-        self.gate_psnr_tol = float(getattr(opt, "csa_gate_psnr_tol", 0.0))
-        self.gate_ssim_tol = float(getattr(opt, "csa_gate_ssim_tol", 0.0))
-        self.gate_certificate = str(
-            getattr(opt, "csa_gate_certificate", "mean"))
-        self.gate_lcb_z = float(
-            getattr(opt, "csa_gate_lcb_z", 1.0))
-        self.gate_null_ulps = int(
-            getattr(opt, "csa_gate_null_ulps", 8))
         self.pareto_gate = str(
             getattr(opt, "csa_pareto_gate", "relative"))
         self.pareto_gain = float(
@@ -649,10 +547,10 @@ class VerifiedAppearanceAllocator:
                 "epsilon-Pareto requires csa_pareto_gain > "
                 "csa_pareto_epsilon")
         if self.fixed_batch:
-            if self.mode not in ("v4", "probation") \
+            if self.mode != "v4" \
                     or self.objective != "train":
                 raise ValueError(
-                    "epsilon metric gating requires v4/probation with the "
+                    "epsilon metric gating requires v4 with the "
                     "unchanged 3DGS training objective")
             if self.probe_stat != "cross":
                 raise ValueError(
@@ -662,9 +560,6 @@ class VerifiedAppearanceAllocator:
                 raise ValueError(
                     "v4 epsilon gating requires linear training-loss "
                     "proposals")
-            if self.gate_backoff and self.mode != "probation":
-                raise ValueError(
-                    "v4 epsilon metric gating forbids prefix backoff")
             if self.mode == "v4" and self.shortlist > 0:
                 raise ValueError(
                     "v4 epsilon gating is uncapped; set csa_shortlist <= 0")
@@ -674,11 +569,6 @@ class VerifiedAppearanceAllocator:
             if self.probe_ema != 0.0:
                 raise ValueError(
                     "epsilon metric gating requires a fresh unweighted W")
-            if self.mode == "probation" \
-                    and self.gate_certificate != "mean":
-                raise ValueError(
-                    "probation epsilon trade-off acceptance currently "
-                    "requires the aggregate mean G/V certificate")
         if self.mode == "v4" and not self.fixed_batch:
             raise ValueError(
                 "v4 requires the no-grad PSNR/SSIM epsilon acceptance gate "
@@ -690,96 +580,6 @@ class VerifiedAppearanceAllocator:
             raise ValueError(
                 "split band units require v4 with a fixed-batch gate, "
                 "agreement selection, cross probes and no random identities")
-        if self.mode == "probation" and self.pareto_gate != "strict":
-            raise ValueError(
-                "probation requires the strict no-grad PSNR/SSIM "
-                "acceptance gate; both metrics must improve")
-        if self.mode == "probation":
-            if self.screen_views < 0:
-                raise ValueError("VSSG screen view count must be non-negative")
-            if self.window_views < 2:
-                raise ValueError(
-                    "VSSG frozen cross-view probation requires at least two W views")
-            if not 0.0 <= self.probe_coherence_min <= 1.0:
-                raise ValueError(
-                    "VSSG probe coherence threshold must be in [0, 1]")
-            if self.probation_steps <= 0:
-                raise ValueError("csa_probation_steps must be positive")
-            if self.probation_cohort <= 0:
-                raise ValueError("csa_probation_cohort must be positive")
-            if self.probation_beta < 0.0:
-                raise ValueError("csa_probation_beta must be non-negative")
-            if self.probation_dwell < 0 or self.probation_retry < 0:
-                raise ValueError("VSSG dwell/retry cooldowns must be non-negative")
-            if self.probation_selector != "probe":
-                raise ValueError(
-                    "VSSG probation is locked to the ordinary-loss probe "
-                    "selector; metric-gradient tangent selectors are disabled")
-            if self.purify_steps != 0:
-                raise ValueError(
-                    "ordinary-loss probe probation forbids post-selection "
-                    "purification")
-            if self.tangent_endpoints not in ("off", "both", "path"):
-                raise ValueError(
-                    "VSSG tangent endpoints must be 'off', 'both', or 'path'")
-            if self.path_max_passes <= 0:
-                raise ValueError("csa_path_max_passes must be positive")
-            if self.purify_steps < 0:
-                raise ValueError("VSSG purification steps must be non-negative")
-            if self.tangent_endpoints == "path" and self.purify_steps > 0:
-                raise ValueError(
-                    "VSSG path attribution requires csa_purify_steps=0; "
-                    "post-sieve R optimization would change the proposal and "
-                    "add another exact R query")
-            if self.probation_selector == "tangent" \
-                    and self.tangent_endpoints == "path" \
-                    and self.gate_backoff \
-                    and self.screen_views == 0:
-                raise ValueError(
-                    "VSSG path attribution with csa_gate_backoff requires an "
-                    "independent csa_screen_views > 0; when S=G, prefix "
-                    "backoff would re-select owners on the attribution split")
-            if self.purify_steps > 0 and self.purify_lr_scale <= 0.0:
-                raise ValueError(
-                    "VSSG purification LR scale must be positive")
-            if self.gate_psnr_tol < 0.0 or self.gate_ssim_tol < 0.0:
-                raise ValueError("VSSG gate tolerances must be non-negative")
-            if self.gate_certificate not in (
-                    "mean", "directional_crossfit"):
-                raise ValueError(
-                    "VSSG gate certificate must be 'mean' or "
-                    "'directional_crossfit'")
-            if not math.isfinite(self.gate_lcb_z) \
-                    or self.gate_lcb_z < 0.0:
-                raise ValueError(
-                    "VSSG gate LCB z must be finite and non-negative")
-            if self.gate_null_ulps < 0:
-                raise ValueError(
-                    "VSSG gate null ULP count must be non-negative")
-            if self.gate_certificate == "directional_crossfit" \
-                    and (
-                        self.refine_views < 4
-                        or self.verify_views < 4):
-                raise ValueError(
-                    "VSSG directional cross-fit needs at least four G and "
-                    "four V views")
-            self.next_eligible_iter = torch.full(
-                (num_points,), -10 ** 9, dtype=torch.long, device=self.device)
-            self.last_trial_iter = torch.full(
-                (num_points,), -10 ** 9, dtype=torch.long, device=self.device)
-            self.coverage_events = torch.zeros(
-                self.max_band + 1, dtype=torch.long, device=self.device)
-            self.coverage_owners = torch.zeros(
-                self.max_band + 1, dtype=torch.long, device=self.device)
-            self.trial = None
-            self.pending_probe_trace = {}
-        else:
-            self.next_eligible_iter = None
-            self.last_trial_iter = None
-            self.coverage_events = None
-            self.coverage_owners = None
-            self.trial = None
-            self.pending_probe_trace = {}
 
     # ---- lifecycle -------------------------------------------------------
 
@@ -805,341 +605,170 @@ class VerifiedAppearanceAllocator:
             raise RuntimeError(
                 "CSA row state does not match the Gaussian topology; "
                 "apply the exact owner provenance before syncing")
-        if self.mode == "probation" and (
-                p != int(self.next_eligible_iter.shape[0])
-                or p != int(self.last_trial_iter.shape[0])):
-            raise RuntimeError(
-                "VSSG probation row state does not match the Gaussian topology")
-        if self.probe_aux is not None and p != self.probe_aux.num_points:
-            raise RuntimeError(
-                "CSA auxiliary probe state does not match the Gaussian topology")
         if self.mode == "exchange" and enforce_budget:
             self.budget.assert_within(gaussians.csa_levels)
 
-    def accumulate_probe(self, probe_grad, visibility, objective=None):
-        if self.probe_stat != "dual_cross":
-            if objective not in (None, "single"):
-                raise ValueError(
-                    "single-objective CSA probe received a split objective")
-            self.probe.accumulate(probe_grad, visibility)
-            return
-        if objective == "psnr":
-            self.probe.accumulate(probe_grad, visibility)
-        elif objective == "ssim":
-            self.probe_aux.accumulate(probe_grad, visibility)
-        else:
-            raise ValueError(
-                "dual-cross accumulation requires objective psnr or ssim")
+    def accumulate_probe(self, probe_grad, visibility):
+        self.probe.accumulate(probe_grad, visibility)
 
     def window_ready(self):
         # cadence counts fresh probe renders, not the decayed effective weight
-        if self.probe_stat == "dual_cross":
-            return (
-                self.probe.new_views + self.probe_aux.new_views
-                >= self.window_views
-                and self.probe.new_views >= 2
-                and self.probe_aux.new_views >= 2)
         return self.probe.new_views >= self.window_views
-
-    # ---- validated stagewise SH growth (VSSG) ---------------------------
-
-    @property
-    def probation_active(self):
-        return self.trial is not None
-
-
-
-
-
-
-
-
-
 
     # ---- one allocation event (Eqs. drs/promotion/demotion/joint) --------
 
     @torch.no_grad()
     def allocation_event(self, iteration, gaussians, cameras, gts, pipe, background,
                          use_trained_exp=False):
-        if self.mode == "probation":
-            raise RuntimeError(
-                "VSSG uses start_probation/finish_probation, not allocation_event")
         self.epoch += 1
         levels = gaussians.csa_levels
         levels_int = levels.long()
         next_band = levels_int + 1
         c_next = (3 * band_rows_tensor(next_band)).float()
 
-        # The bi-objective protocol uses one immutable W snapshot but sends
-        # each camera to exactly one objective accumulator.  Both accumulators
-        # therefore hold independent, equal-size cross U-statistics while the
-        # total number of W renders/backwards remains ``window_views``.
-        if self.probe_stat == "dual_cross":
-            stats_psnr = self.probe.window_stats(
-                min_views=max(self.min_views, 2))
-            stats_ssim = self.probe_aux.window_stats(
-                min_views=max(self.min_views, 2))
-            if not bool(stats_psnr.get("cross_valid", False)) \
-                    or not bool(stats_ssim.get("cross_valid", False)):
+        stats = self.probe.window_stats(min_views=self.min_views)
+
+        # Screening score A_{i,l} = ||gbar||^2 / c_l (exact by default).
+        if self.probe_stat == "cross":
+            if not bool(stats.get("cross_valid", False)):
                 raise RuntimeError(
-                    "dual-cross CSA screen requires two fresh unweighted "
-                    "objective windows")
-            raw_psnr = stats_psnr["cross_sq"]
-            raw_ssim = stats_ssim["cross_sq"]
-            coherence_psnr = stats_psnr["normalized_coherence"]
-            coherence_ssim = stats_ssim["normalized_coherence"]
-            mgda = normalized_pareto_gradient_rows(
-                stats_psnr["gbar"], stats_ssim["gbar"])
-            base_eligible = (
-                stats_psnr["eligible"]
-                & stats_ssim["eligible"]
-                & (levels_int < self.max_band)
-                & torch.isfinite(raw_psnr)
-                & torch.isfinite(raw_ssim)
-                & torch.isfinite(coherence_psnr)
-                & torch.isfinite(coherence_ssim)
-                & mgda["finite"])
-            positive = (
-                base_eligible
-                & (raw_psnr > 0.0)
-                & (raw_ssim > 0.0))
-            coherent = (
-                positive
-                & (coherence_psnr >= self.probe_coherence_min)
-                & (coherence_ssim >= self.probe_coherence_min))
-            eligible_all = (
-                coherent
-                & mgda["common_descent"]
-                & ~mgda["stationary"])
-            target_band = opportunity_fair_target_band(
-                eligible_all, next_band, self.dual_band_events,
-                self.max_band)
-            eligible = (
-                eligible_all
-                if target_band is None
-                else eligible_all & (next_band == int(target_band)))
-            score = mgda["combined_norm"] / c_next
-            score[~eligible | ~torch.isfinite(score)] = -1.0
-            cand_idx = eligible.nonzero(as_tuple=True)[0]
-            k = int(cand_idx.numel())
-            all_band_rankable = int(eligible_all.sum().item())
-            band_events_before = (
-                None if target_band is None
-                else int(self.dual_band_events[target_band].item()))
-            if target_band is not None:
-                self.dual_band_events[target_band] += 1
+                    "cross-view CSA screen requires an unweighted fresh "
+                    "W window")
+            raw = stats["cross_sq"]
+            coherence = stats["normalized_coherence"]
+        else:
+            raw = (
+                stats["sketch_sq"]
+                if self.use_sketch_screen else stats["exact_sq"])
+            coherence = stats.get("normalized_coherence")
+        score = raw / c_next
+        score[~torch.isfinite(score)] = -1.0
+        eligible = stats["eligible"].clone()
+        if self.probe_stat == "cross":
+            if self.agreement_filter == "none":
+                # Ablation: no rho>0 filter; every visible candidate with finite
+                # statistics keeps its averaged direction.
+                eligible &= torch.isfinite(raw) & torch.isfinite(coherence)
+            else:
+                eligible &= raw > 0.0
+                eligible &= torch.isfinite(coherence)
+                eligible &= coherence >= self.probe_coherence_min
+        if self.band_units == "prefix":
+            eligible &= levels_int < self.max_band
+        else:
+            eligible &= self.admissible_now
+
+        target_band = None
+        band_events_before = None
+        eligible_all = eligible.clone()
+        if self.fixed_batch:
+            if self.band_units == "prefix":
+                target_band = opportunity_fair_target_band(
+                    eligible_all, next_band, self.metric_band_events,
+                    self.max_band)
+            else:
+                # Split arms: the slot's unit was fixed before the probe
+                # (begin_unit_slot); no band scheduling or counters.
+                target_band = (
+                    UNIT_KEY0 + int(self.target_unit)
+                    if bool(eligible.any()) else None)
+            if target_band is not None and self.band_units == "prefix":
+                eligible &= next_band == int(target_band)
+                band_events_before = int(
+                    self.metric_band_events[target_band].item())
+                self.metric_band_events[target_band] += 1
+                if self.selection == "residual":
+                    # Ablation: same band and proposal count K = |P+|, identities
+                    # ranked by the visibility-weighted residual instead of agreement.
+                    k_res = int(eligible.sum().item())
+                    pool = (
+                        stats["eligible"]
+                        & torch.isfinite(raw)
+                        & (levels_int < self.max_band)
+                        & (next_band == int(target_band)))
+                    q = self.residual_score
+                    if q is None or int(q.numel()) != int(pool.numel()):
+                        raise RuntimeError(
+                            "residual selection needs a residual score for the W window")
+                    q = torch.where(pool, q, torch.full_like(q, float("-inf")))
+                    eligible = torch.zeros_like(pool)
+                    k_res = min(k_res, int(pool.sum().item()))
+                    if k_res > 0:
+                        order = torch.argsort(q, descending=True, stable=True)
+                        eligible[order[:k_res]] = True
+                    score = torch.where(
+                        eligible, 1.0 + q.clamp(min=0.0), torch.full_like(score, -1.0))
+
+            # The update remains a descent direction of the unchanged
+            # 3DGS L1+DSSIM loss.  Normalize only its per-owner magnitude,
+            # then attenuate uncertain rows by dimensionless cross-view
+            # coherence.  With eta=r below, every owner receives a trust
+            # step of norm at most r; PSNR/SSIM never enter this backward.
+            gbar = stats["gbar"]
+            gnorm = gbar.flatten(1).norm(dim=1)
             reliability = torch.sqrt(torch.clamp(
-                torch.minimum(coherence_psnr, coherence_ssim),
-                min=0.0, max=1.0))
-            reliable_gradient = (
-                mgda["gradient"] * reliability[:, None, None])
+                coherence, min=0.0, max=1.0))
+            if self.step_scaling == "fixed":
+                # Ablation: every owner receives the full radius r.
+                reliability = torch.ones_like(reliability)
+            bounded_direction = torch.zeros_like(gbar)
+            direction_valid = (
+                torch.isfinite(gnorm)
+                & (gnorm > 0.0)
+                & torch.isfinite(reliability))
+            bounded_direction[direction_valid] = (
+                gbar[direction_valid]
+                / gnorm[direction_valid, None, None]
+                * reliability[direction_valid, None, None])
+            stats = dict(stats)
+            stats["gbar"] = bounded_direction
 
-            def selected_mean(values):
-                if k == 0:
-                    return None
-                return float(values[cand_idx].mean().item())
-
-            def selected_min(values):
-                if k == 0:
-                    return None
-                return float(values[cand_idx].min().item())
-
-            def selected_max(values):
-                if k == 0:
-                    return None
-                return float(values[cand_idx].max().item())
-
-            self._screen_trace = {
-                "probe_stat": self.probe_stat,
-                "probe_semantics": DUAL_PROBE_SEMANTICS,
-                "probe_views": float(
-                    stats_psnr["views"] + stats_ssim["views"]),
-                "probe_psnr_views": float(stats_psnr["views"]),
-                "probe_ssim_views": float(stats_ssim["views"]),
-                "probe_coherence_min": float(self.probe_coherence_min),
-                "screen_visible_now": int(base_eligible.sum().item()),
-                "screen_positive_now": int(positive.sum().item()),
-                "screen_coherent_now": int(coherent.sum().item()),
-                "screen_rankable_now": k,
-                "screen_rankable_all_bands": all_band_rankable,
-                "shortlisted_now": k,
-                "target_band": target_band,
-                "target_band_events_before": band_events_before,
-                "target_band_events_after": (
-                    None if target_band is None
-                    else int(self.dual_band_events[target_band].item())),
-                "target_band_eligible": {
+        score[~eligible] = -1.0
+        eligible_count = int((score > 0).sum().item())
+        k = (eligible_count if self.shortlist <= 0
+             else min(self.shortlist, eligible_count))
+        self._screen_trace = {
+            "probe_stat": self.probe_stat,
+            "probe_views": float(stats.get("views", 0.0)),
+            "probe_coherence_min": float(self.probe_coherence_min),
+            "screen_visible_now": int(stats["eligible"].sum().item()),
+            "screen_positive_now": int(
+                (stats["eligible"] & torch.isfinite(raw) & (raw > 0.0))
+                .sum().item()),
+            "screen_rankable_now": eligible_count,
+            "screen_rankable_all_bands": int(
+                eligible_all.sum().item()),
+            "shortlisted_now": k,
+            "target_band": target_band,
+            "target_band_events_before": band_events_before,
+            "target_band_events_after": (
+                None if target_band is None or self.band_units != "prefix"
+                else int(self.metric_band_events[target_band].item())),
+            "target_band_eligible": (
+                {
                     f"d{band}": int(
                         (eligible_all & (next_band == band)).sum().item())
                     for band in range(1, self.max_band + 1)
-                },
-                "probe_psnr_u_positive_now": int(
-                    (base_eligible & (raw_psnr > 0.0)).sum().item()),
-                "probe_ssim_u_positive_now": int(
-                    (base_eligible & (raw_ssim > 0.0)).sum().item()),
-                "probe_psnr_u_mean_rankable": selected_mean(raw_psnr),
-                "probe_ssim_u_mean_rankable": selected_mean(raw_ssim),
-                "probe_psnr_rho_mean_rankable":
-                    selected_mean(coherence_psnr),
-                "probe_ssim_rho_mean_rankable":
-                    selected_mean(coherence_ssim),
-                "mgda_alpha_mean": selected_mean(mgda["alpha"]),
-                "mgda_alpha_min": selected_min(mgda["alpha"]),
-                "mgda_alpha_max": selected_max(mgda["alpha"]),
-                "mgda_common_descent_now": int(
-                    (coherent & mgda["common_descent"]).sum().item()),
-                "mgda_stationary_now": int(
-                    (coherent & mgda["stationary"]).sum().item()),
-                "probe_reliability_mean_rankable":
-                    selected_mean(reliability),
-                "probe_update_semantics":
-                    "mgda_times_sqrt_min_coherence_v1",
-            }
-            stats = {"gbar": reliable_gradient}
+                }
+                if self.fixed_batch and self.band_units == "prefix"
+                else None),
+            "probe_update_semantics": (
+                "train_loss_unit_direction_times_sqrt_coherence_v1"
+                if self.fixed_batch
+                else "historical_clipped_gradient"),
+            "probe_reliability_mean_rankable": (
+                float(reliability[eligible].mean().item())
+                if self.fixed_batch
+                and bool(eligible.any()) else None),
+        }
+        if self.band_units != "prefix":
+            self._screen_trace["target_unit"] = UNIT_NAMES[
+                int(self.target_unit)]
+        if self.fixed_batch:
+            cand_idx = eligible.nonzero(as_tuple=True)[0]
         else:
-            stats = self.probe.window_stats(min_views=self.min_views)
-
-            # Screening score A_{i,l} = ||gbar||^2 / c_l (exact by default).
-            if self.probe_stat == "cross":
-                if not bool(stats.get("cross_valid", False)):
-                    raise RuntimeError(
-                        "cross-view CSA screen requires an unweighted fresh "
-                        "W window")
-                raw = stats["cross_sq"]
-                coherence = stats["normalized_coherence"]
-            else:
-                raw = (
-                    stats["sketch_sq"]
-                    if self.use_sketch_screen else stats["exact_sq"])
-                coherence = stats.get("normalized_coherence")
-            score = raw / c_next
-            score[~torch.isfinite(score)] = -1.0
-            eligible = stats["eligible"].clone()
-            if self.probe_stat == "cross":
-                if self.agreement_filter == "none":
-                    # Ablation: no rho>0 filter; every visible candidate with finite
-                    # statistics keeps its averaged direction.
-                    eligible &= torch.isfinite(raw) & torch.isfinite(coherence)
-                else:
-                    eligible &= raw > 0.0
-                    eligible &= torch.isfinite(coherence)
-                    eligible &= coherence >= self.probe_coherence_min
-            if self.band_units == "prefix":
-                eligible &= levels_int < self.max_band
-            else:
-                eligible &= self.admissible_now
-
-            target_band = None
-            band_events_before = None
-            eligible_all = eligible.clone()
-            if self.fixed_batch:
-                if self.band_units == "prefix":
-                    target_band = opportunity_fair_target_band(
-                        eligible_all, next_band, self.metric_band_events,
-                        self.max_band)
-                else:
-                    # Split arms: the slot's unit was fixed before the probe
-                    # (begin_unit_slot); no band scheduling or counters.
-                    target_band = (
-                        UNIT_KEY0 + int(self.target_unit)
-                        if bool(eligible.any()) else None)
-                if target_band is not None and self.band_units == "prefix":
-                    eligible &= next_band == int(target_band)
-                    band_events_before = int(
-                        self.metric_band_events[target_band].item())
-                    self.metric_band_events[target_band] += 1
-                    if self.selection == "residual":
-                        # Ablation: same band and proposal count K = |P+|, identities
-                        # ranked by the visibility-weighted residual instead of agreement.
-                        k_res = int(eligible.sum().item())
-                        pool = (
-                            stats["eligible"]
-                            & torch.isfinite(raw)
-                            & (levels_int < self.max_band)
-                            & (next_band == int(target_band)))
-                        q = self.residual_score
-                        if q is None or int(q.numel()) != int(pool.numel()):
-                            raise RuntimeError(
-                                "residual selection needs a residual score for the W window")
-                        q = torch.where(pool, q, torch.full_like(q, float("-inf")))
-                        eligible = torch.zeros_like(pool)
-                        k_res = min(k_res, int(pool.sum().item()))
-                        if k_res > 0:
-                            order = torch.argsort(q, descending=True, stable=True)
-                            eligible[order[:k_res]] = True
-                        score = torch.where(
-                            eligible, 1.0 + q.clamp(min=0.0), torch.full_like(score, -1.0))
-
-                # The update remains a descent direction of the unchanged
-                # 3DGS L1+DSSIM loss.  Normalize only its per-owner magnitude,
-                # then attenuate uncertain rows by dimensionless cross-view
-                # coherence.  With eta=r below, every owner receives a trust
-                # step of norm at most r; PSNR/SSIM never enter this backward.
-                gbar = stats["gbar"]
-                gnorm = gbar.flatten(1).norm(dim=1)
-                reliability = torch.sqrt(torch.clamp(
-                    coherence, min=0.0, max=1.0))
-                if self.step_scaling == "fixed":
-                    # Ablation: every owner receives the full radius r.
-                    reliability = torch.ones_like(reliability)
-                bounded_direction = torch.zeros_like(gbar)
-                direction_valid = (
-                    torch.isfinite(gnorm)
-                    & (gnorm > 0.0)
-                    & torch.isfinite(reliability))
-                bounded_direction[direction_valid] = (
-                    gbar[direction_valid]
-                    / gnorm[direction_valid, None, None]
-                    * reliability[direction_valid, None, None])
-                stats = dict(stats)
-                stats["gbar"] = bounded_direction
-
-            score[~eligible] = -1.0
-            eligible_count = int((score > 0).sum().item())
-            k = (eligible_count if self.shortlist <= 0
-                 else min(self.shortlist, eligible_count))
-            self._screen_trace = {
-                "probe_stat": self.probe_stat,
-                "probe_views": float(stats.get("views", 0.0)),
-                "probe_coherence_min": float(self.probe_coherence_min),
-                "screen_visible_now": int(stats["eligible"].sum().item()),
-                "screen_positive_now": int(
-                    (stats["eligible"] & torch.isfinite(raw) & (raw > 0.0))
-                    .sum().item()),
-                "screen_rankable_now": eligible_count,
-                "screen_rankable_all_bands": int(
-                    eligible_all.sum().item()),
-                "shortlisted_now": k,
-                "target_band": target_band,
-                "target_band_events_before": band_events_before,
-                "target_band_events_after": (
-                    None if target_band is None or self.band_units != "prefix"
-                    else int(self.metric_band_events[target_band].item())),
-                "target_band_eligible": (
-                    {
-                        f"d{band}": int(
-                            (eligible_all & (next_band == band)).sum().item())
-                        for band in range(1, self.max_band + 1)
-                    }
-                    if self.fixed_batch and self.band_units == "prefix"
-                    else None),
-                "probe_update_semantics": (
-                    "train_loss_unit_direction_times_sqrt_coherence_v1"
-                    if self.fixed_batch
-                    else "historical_clipped_gradient"),
-                "probe_reliability_mean_rankable": (
-                    float(reliability[eligible].mean().item())
-                    if self.fixed_batch
-                    and bool(eligible.any()) else None),
-            }
-            if self.band_units != "prefix":
-                self._screen_trace["target_unit"] = UNIT_NAMES[
-                    int(self.target_unit)]
-            if self.fixed_batch:
-                cand_idx = eligible.nonzero(as_tuple=True)[0]
-            else:
-                cand_idx = score.topk(k).indices if k > 0 else torch.empty(
-                    0, dtype=torch.long, device=levels.device)
+            cand_idx = score.topk(k).indices if k > 0 else torch.empty(
+                0, dtype=torch.long, device=levels.device)
         if k == 0:
             summary = self._summary(iteration, "empty-shortlist", None, levels)
             self._reset_window()
@@ -1200,15 +829,6 @@ class VerifiedAppearanceAllocator:
             acc_p = [(i, bands[i], g) for i, g in promo_gain.items()
                      if math.isfinite(g)
                      and g - self.lambda_sh * band_scalars(bands[i]) > 0.0]
-            if self.gate_backoff:
-                # A prefix gate needs a deterministic quality ordering.  Keep
-                # the historical proposal order untouched unless backoff is
-                # explicitly enabled, so old experiments remain reproducible.
-                acc_p.sort(
-                    key=lambda item: (
-                        -(item[2]
-                          - self.lambda_sh * band_scalars(item[1])),
-                        item[0]))
             acc_d = []
             if not acc_p:
                 summary = self._summary(iteration, "no-proposal", None, levels)
@@ -1256,13 +876,6 @@ class VerifiedAppearanceAllocator:
                 return summary
             gate_coef = 0.0
 
-        # Quality-first v4 can screen the whole eligible population cheaply
-        # with the linear score. A large jointly edited batch may fail because
-        # of nonlinear cross terms even when its best members are useful, so
-        # the opt-in backoff tunes the prefix length on R. V remains a clean,
-        # one-shot held-out audit: a V rejection never triggers another try.
-        # This is a search strategy, not a coefficient budget; every point
-        # remains eligible at every later event.
         proposed_now = len(acc_p)
         refine_trials = 0
         initial_delta_r = None
@@ -1276,92 +889,84 @@ class VerifiedAppearanceAllocator:
             or self.pareto_gate == "epsilon")
         fixed_membership_gate = self.fixed_batch
         gate_objective = "pareto" if metric_gate_active else self.objective
-        if self.mode == "v4" \
-                and (self.gate_backoff or fixed_membership_gate):
+        if self.mode == "v4" and fixed_membership_gate:
             trial_acc_p = acc_p
-            while True:
-                refine_trials += 1
-                trial_actions = {i: updates[i] for i, _, _ in trial_acc_p}
-                trial_pareto_g = {}
-                gate_t0 = time.perf_counter()
-                delta_r, base_loss_r = joint_change(
-                    gaussians, r_cams, r_gts, pipe, background,
-                    trial_actions, set(), use_trained_exp=use_trained_exp,
-                    objective=gate_objective,
-                    lambda_dssim=self.lambda_dssim,
-                    pareto_trace=trial_pareto_g)
-                self._screen_trace["gate_r_seconds"] = (
-                    self._screen_trace.get("gate_r_seconds", 0.0)
-                    + time.perf_counter() - gate_t0)
-                if metric_gate_active:
-                    joint_pareto_g = dict(trial_pareto_g)
-                    joint_pareto_g_trials.append({
+            refine_trials += 1
+            trial_actions = {i: updates[i] for i, _, _ in trial_acc_p}
+            trial_pareto_g = {}
+            gate_t0 = time.perf_counter()
+            delta_r, base_loss_r = joint_change(
+                gaussians, r_cams, r_gts, pipe, background,
+                trial_actions, set(), use_trained_exp=use_trained_exp,
+                objective=gate_objective,
+                lambda_dssim=self.lambda_dssim,
+                pareto_trace=trial_pareto_g)
+            self._screen_trace["gate_r_seconds"] = (
+                self._screen_trace.get("gate_r_seconds", 0.0)
+                + time.perf_counter() - gate_t0)
+            if metric_gate_active:
+                joint_pareto_g = dict(trial_pareto_g)
+                joint_pareto_g_trials.append({
+                    "attempted_now": len(trial_acc_p),
+                    **joint_pareto_g,
+                })
+            initial_delta_r = delta_r
+            tau_r = (
+                self.tau_rel * base_loss_r
+                if self.tau_rel > 0.0 else self.tau)
+            gate_r = (
+                self.lambda_sh
+                * sum(band_scalars(l) for _, l, _ in trial_acc_p)
+                + tau_r)
+            refine_finite = all(math.isfinite(float(value)) for value in (
+                delta_r, base_loss_r, tau_r, gate_r))
+            if metric_gate_active:
+                joint_pareto_g_gate = epsilon_pareto_accept(
+                    trial_pareto_g,
+                    mode=self.pareto_gate,
+                    relative_gate=gate_r,
+                    material_gain=self.pareto_gain,
+                    loss_epsilon=self.pareto_epsilon)
+                joint_pareto_g_trials[-1]["gate"] = dict(
+                    joint_pareto_g_gate)
+                refine_accept = (
+                    refine_finite
+                    and joint_pareto_g_gate["accepted"])
+            else:
+                refine_accept = refine_finite and delta_r < -gate_r
+            if self.direct_commit:
+                # Ablation: the R gate is rendered and recorded but not enforced.
+                refine_accept = refine_finite
+            if self.random_accept >= 0.0:
+                # Control: a coin of the reference run's acceptance rate decides.
+                refine_accept = (
+                    refine_finite
+                    and self._control_rng.random() < self.random_accept)
+            if not refine_accept:
+                self.stats["rejected"] += 1
+                summary = self._summary(
+                    iteration, "refine-reject", None, levels,
+                    extra={
+                        "proposed_now": proposed_now,
                         "attempted_now": len(trial_acc_p),
-                        **joint_pareto_g,
+                        "refine_trials": refine_trials,
+                        "gate_g_view_pairs":
+                            refine_trials * len(r_cams),
+                        "gate_g_renders":
+                            2 * refine_trials * len(r_cams),
+                        "gate_v_view_pairs": 0,
+                        "gate_v_renders": 0,
+                        "initial_delta_r": initial_delta_r,
+                        "delta_r": delta_r,
+                        "tau_eff_r": tau_r,
+                        "base_loss_r": base_loss_r,
+                        "joint_pareto_g": joint_pareto_g,
+                        "joint_pareto_g_gate": joint_pareto_g_gate,
+                        "joint_pareto_g_trials": joint_pareto_g_trials,
+                        "refine_finite": refine_finite,
                     })
-                if initial_delta_r is None:
-                    initial_delta_r = delta_r
-                tau_r = (
-                    self.tau_rel * base_loss_r
-                    if self.tau_rel > 0.0 else self.tau)
-                gate_r = (
-                    self.lambda_sh
-                    * sum(band_scalars(l) for _, l, _ in trial_acc_p)
-                    + tau_r)
-                refine_finite = all(math.isfinite(float(value)) for value in (
-                    delta_r, base_loss_r, tau_r, gate_r))
-                if metric_gate_active:
-                    joint_pareto_g_gate = epsilon_pareto_accept(
-                        trial_pareto_g,
-                        mode=self.pareto_gate,
-                        relative_gate=gate_r,
-                        material_gain=self.pareto_gain,
-                        loss_epsilon=self.pareto_epsilon)
-                    joint_pareto_g_trials[-1]["gate"] = dict(
-                        joint_pareto_g_gate)
-                    refine_accept = (
-                        refine_finite
-                        and joint_pareto_g_gate["accepted"])
-                else:
-                    refine_accept = refine_finite and delta_r < -gate_r
-                if self.direct_commit:
-                    # Ablation: the R gate is rendered and recorded but not enforced.
-                    refine_accept = refine_finite
-                if self.random_accept >= 0.0:
-                    # Control: a coin of the reference run's acceptance rate decides.
-                    refine_accept = (
-                        refine_finite
-                        and self._control_rng.random() < self.random_accept)
-                if refine_accept:
-                    acc_p = trial_acc_p
-                    break
-                if fixed_membership_gate or len(trial_acc_p) <= 1:
-                    self.stats["rejected"] += 1
-                    summary = self._summary(
-                        iteration, "refine-reject", None, levels,
-                        extra={
-                            "proposed_now": proposed_now,
-                            "attempted_now": len(trial_acc_p),
-                            "refine_trials": refine_trials,
-                            "gate_g_view_pairs":
-                                refine_trials * len(r_cams),
-                            "gate_g_renders":
-                                2 * refine_trials * len(r_cams),
-                            "gate_v_view_pairs": 0,
-                            "gate_v_renders": 0,
-                            "initial_delta_r": initial_delta_r,
-                            "delta_r": delta_r,
-                            "tau_eff_r": tau_r,
-                            "base_loss_r": base_loss_r,
-                            "joint_pareto_g": joint_pareto_g,
-                            "joint_pareto_g_gate": joint_pareto_g_gate,
-                            "joint_pareto_g_trials": joint_pareto_g_trials,
-                            "refine_finite": refine_finite,
-                        })
-                    self._reset_window()
-                    return summary
-                trial_acc_p = trial_acc_p[
-                    : max(1, (len(trial_acc_p) + 1) // 2)]
+                self._reset_window()
+                return summary
 
         if self.row_budget > 0 and acc_p:
             # Keep a random subset that lands on the budget instead of overshooting it.
@@ -1574,16 +1179,9 @@ class VerifiedAppearanceAllocator:
         if self.probe_ema > 0.0:
             # keep the sketch signs stable so a carried-over sketch stays coherent
             self.probe.decay_window(self.probe_ema, reset_rows=promoted)
-            if self.probe_aux is not None:
-                self.probe_aux.decay_window(
-                    self.probe_ema, reset_rows=promoted)
         else:
             self.probe.reset(self.probe.num_points,
                              window_seed=self.version * 100000 + self.epoch)
-            if self.probe_aux is not None:
-                self.probe_aux.reset(
-                    self.probe_aux.num_points,
-                    window_seed=self.version * 100000 + self.epoch)
 
     def begin_unit_slot(self, gaussians):
         """Split arms: fix this slot's unit (cycle[s % 11]) and its admissible
@@ -1722,7 +1320,7 @@ def build_observation_queue(centers, frames, events, window_views, check_views,
 
 
 class AppearanceGrowthDriver:
-    """Training-loop glue: probe cadence, W/S/G/V sampling, JSONL tracing."""
+    """Training-loop glue: probe cadence, W/G/V sampling, JSONL tracing."""
 
     def __init__(self, opt, gaussians, pipe, background, model_path, device="cuda",
                  train_test_exp=False):
@@ -1772,7 +1370,7 @@ class AppearanceGrowthDriver:
         self._view_queue_event = None     # the event whose W is out and whose R, V are due
         if self.view_queue_enabled and (
                 self.view_sampling != "random" or self.growth_rule != "verified"
-                or self.probe_batch_mode != "frozen" or self.allocator.mode == "probation"):
+                or self.probe_batch_mode != "frozen"):
             raise ValueError(
                 "csa_view_queue covers the W and R, V draws of the verified allocator with a "
                 "frozen probe batch and random view sampling")
@@ -1799,150 +1397,33 @@ class AppearanceGrowthDriver:
             self.mask_band_rows.long())
         self.final_iteration = int(getattr(opt, "iterations", 30_000))
         self.model_path = model_path
-        if self.allocator.mode == "probation":
-            optimizer, group, parameter = \
-                self.allocator._frest_group(gaussians)
-            if group is None or parameter is not gaussians._features_rest:
-                raise RuntimeError(
-                    "VSSG could not bind its W probe to the dense f_rest "
-                    "Adam group")
-            probe_eps = float(group.get(
-                "eps", optimizer.defaults.get("eps", 1e-15)))
-            if not math.isfinite(probe_eps) or probe_eps <= 0.0:
-                raise ValueError(
-                    "VSSG needs a finite positive f_rest Adam epsilon")
-            # W must use the exact preconditioner that newly leased rows
-            # receive in H. Every gradient remains the derivative of the
-            # unchanged standard 3DGS loss.
-            self.allocator.probe.adam_eps = probe_eps
-        if self.allocator.probe_stat in ("cross", "dual_cross") \
-                and not self.is_probation \
+        if self.allocator.probe_stat == "cross" \
                 and self.probe_batch_mode != "frozen":
             raise ValueError(
                 "cross-view CSA screening requires a frozen W snapshot")
-        self.probation_protocol = str(getattr(
-            opt, "csa_probation_protocol", "inplace_main_loss_lease"))
-        self.matched_batch_views = int(getattr(
-            opt, "csa_matched_batch_views", 1))
-        self.matched_risk = str(getattr(
-            opt, "csa_matched_risk", "mean"))
-        self.matched_objective = str(getattr(
-            opt, "csa_matched_objective", "train"))
-        self.matched_hybrid_gate = getattr(
-            opt, "csa_matched_hybrid_gate", False)
-        self.matched_cvar_fraction = float(getattr(
-            opt, "csa_matched_cvar_fraction", 0.5))
-        if self.probation_protocol not in (
-                "inplace_main_loss_lease",
-                "private_next_band",
-                "matched_diagnostic"):
-            raise ValueError(
-                "csa_probation_protocol must be "
-                "'inplace_main_loss_lease', 'private_next_band', or "
-                "'matched_diagnostic'")
-        if self.probation_protocol == "matched_diagnostic":
-            if self.allocator.mode != "probation":
-                raise ValueError(
-                    "matched probation diagnostic requires allocator "
-                    "mode 'probation'")
-            if self.allocator.screen_views <= 0:
-                raise ValueError(
-                    "matched probation diagnostic requires an independent "
-                    "csa_screen_views > 0 for per-owner T-C attribution")
-            if self.allocator.gate_certificate != "directional_crossfit":
-                raise ValueError(
-                    "matched probation diagnostic requires the directional "
-                    "cross-fit gate certificate")
-            if self.matched_batch_views <= 0:
-                raise ValueError(
-                    "csa_matched_batch_views must be positive")
-            if self.matched_risk not in (
-                    "mean", "cvar", "paired_relative_band_lse",
-                    "directional_fold_pareto_regret"):
-                raise ValueError(
-                    "csa_matched_risk must be 'mean', 'cvar', "
-                    "'paired_relative_band_lse', or "
-                    "'directional_fold_pareto_regret'")
-            if self.matched_objective != "train":
-                raise ValueError(
-                    "matched private training is locked to the unchanged "
-                    "3DGS L1+DSSIM loss")
-            if self.matched_risk == "directional_fold_pareto_regret":
-                raise ValueError(
-                    "directional-fold Pareto regret differentiates reported "
-                    "metrics and is disabled")
-            if not isinstance(self.matched_hybrid_gate, bool):
-                raise TypeError(
-                    "csa_matched_hybrid_gate must be boolean")
-            if not math.isfinite(self.matched_cvar_fraction) \
-                    or not 0.0 < self.matched_cvar_fraction <= 1.0:
-                raise ValueError(
-                    "csa_matched_cvar_fraction must be in (0, 1]")
-            if int(self.allocator.probation_steps) \
-                    % self.matched_batch_views != 0:
-                raise ValueError(
-                    "matched probation camera exposures must be divisible "
-                    "by csa_matched_batch_views")
         self.trace_path = os.path.join(model_path, "csa_trace.jsonl")
         self.rng = random.Random(20260722)
         self.window_camera_names = set()
         self.window_snapshot_iter = None
         # A frozen W batch replaces W streaming renders, but not their cadence:
-        # after an event/trial completes, wait until the iteration on which the
+        # after an event completes, wait until the iteration on which the
         # old one-view-per-probe_every stream would have collected W fresh views.
         # This keeps the amortized probe-backward rate at <= 1/probe_every.
         self.probe_time_semantics = (
-            PROBATION_PROBE_SEMANTICS
-            if self.is_probation
-            else (
-                (
-                    DUAL_PROBE_SEMANTICS
-                    if self.allocator.probe_stat == "dual_cross"
-                    else "frozen_snapshot_amortized_v1")
-                if self.probe_batch_mode == "frozen"
-                else "streaming_v1"))
+            "frozen_snapshot_amortized_v1"
+            if self.probe_batch_mode == "frozen"
+            else "streaming_v1")
         self.probe_batch_interval = (
             self.probe_every * int(self.allocator.window_views))
         self.next_frozen_probe_iter = self._next_frozen_probe_completion(
             max(0, self.start_iter - 1))
         self.frozen_probe_render_count = 0
         self.frozen_probe_batch_count = 0
-        self.gate_seed = int(getattr(opt, "csa_gate_seed", 20260727))
         configured_end = int(getattr(opt, "csa_growth_end_iter", 0))
         final_iteration = int(getattr(opt, "iterations", 30_000))
         self.growth_end_iter = (
             configured_end if configured_end > 0
             else final_iteration)
-        topology_enabled = (
-            int(getattr(opt, "appearance_only_iter", 0)) <= 0)
-        densification_boundaries = (
-            scheduled_densification_iterations(
-                getattr(opt, "densify_from_iter", 500),
-                getattr(opt, "densify_until_iter", 15_000),
-                getattr(opt, "densification_interval", 100),
-                final_iteration)
-            if topology_enabled else ())
-        final_prune_boundaries = (
-            scheduled_fastgs_final_prunes(
-                getattr(opt, "densify_until_iter", 15_000),
-                final_iteration,
-                str(getattr(opt, "fastgs_final_prune_schedule", "scaled")))
-            if topology_enabled
-            and str(getattr(opt, "backbone", "3dgs")) in ("flash4dgs", "fastgs")
-            and not bool(getattr(opt, "fastgs_skip_final_prunes", False))
-            else ())
-        self.topology_boundaries = tuple(sorted(set(
-            densification_boundaries + final_prune_boundaries)))
-        self.gate_screen_names = []
-        self.gate_refine_names = []
-        self.gate_verify_names = []
-        self._gate_screen_cameras = []
-        self._gate_refine_cameras = []
-        self._gate_verify_cameras = []
-        self._gate_screen_gts = []
-        self._gate_refine_gts = []
-        self._gate_verify_gts = []
-        self._configured_scene_id = None
         # Patience stop (method_v4.tex): halt growth after N consecutive
         # non-commit events; 0 disables.
         self.patience = int(opt.csa_patience)
@@ -1988,17 +1469,6 @@ class AppearanceGrowthDriver:
         """A batch may run only after W legacy-cadence probe slots elapsed."""
         return int(iteration) >= int(self.next_frozen_probe_iter)
 
-    @staticmethod
-    def _optimizer_clear_boundary(gaussians, iteration):
-        """Cheap FastGS schedule test before scanning any gradient tensors."""
-        if not bool(getattr(gaussians, "fastgs", False)):
-            return True
-        iteration = int(iteration)
-        if iteration <= 15_000:
-            return True
-        stride = 32 if iteration <= 20_000 else 64
-        return iteration % stride == 0
-
     def _frozen_probe_trace(self):
         return {
             "probe_time_semantics": self.probe_time_semantics,
@@ -2007,260 +1477,24 @@ class AppearanceGrowthDriver:
                 None if self.window_snapshot_iter is None
                 else int(self.window_snapshot_iter)),
             "probe_batch_views": int(self.allocator.window_views),
-            "probe_psnr_batch_views": (
-                int(self.allocator.window_views // 2)
-                if self.allocator.probe_stat == "dual_cross" else None),
-            "probe_ssim_batch_views": (
-                int(self.allocator.window_views // 2)
-                if self.allocator.probe_stat == "dual_cross" else None),
             "frozen_probe_render_count": int(self.frozen_probe_render_count),
             "frozen_probe_batch_count": int(self.frozen_probe_batch_count),
             "next_frozen_probe_iter": int(self.next_frozen_probe_iter),
         }
 
     @property
-    def is_probation(self):
-        return self.allocator.mode == "probation"
-
-    @property
-    def probation_active(self):
-        return self.is_probation and self.allocator.probation_active
-
-    @property
     def reads_sh_grad(self):
         """Whether a training step's dense SH gradient is read before the optimizer step."""
-        return self.probation_active or self.growth_rule in SH_GRADIENT_RULES
-
-    def configure_scene(self, scene):
-        """Resolve the fixed, direction-covering S/G/V camera split.
-
-        ``csa_screen_views=0`` is the legacy protocol: the per-owner screen S
-        aliases the exact aggregate gate G (historically named R).  A positive
-        value allocates an independent S disjoint from G and V.
-        """
-        if not self.is_probation:
-            return
-        scene_id = id(scene)
-        if self._configured_scene_id == scene_id \
-                and self._gate_screen_cameras \
-                and self._gate_refine_cameras and self._gate_verify_cameras:
-            return
-        cameras = list(scene.getTrainCameras())
-        by_name = {}
-        for camera in cameras:
-            name = self._camera_name(camera)
-            if name in by_name:
-                raise ValueError(f"duplicate training camera identity {name!r}")
-            by_name[name] = camera
-        screen_count = int(self.allocator.screen_views)
-        refine_count = int(self.allocator.refine_views)
-        verify_count = int(self.allocator.verify_views)
-        total = refine_count + verify_count + screen_count
-        if screen_count < 0 or refine_count <= 0 or verify_count <= 0:
-            raise ValueError(
-                "VSSG requires non-negative S and positive fixed G/V sizes")
-        if len(cameras) <= total:
-            raise ValueError(
-                "VSSG fixed gate would leave no ordinary training camera")
-
-        if self.gate_screen_names \
-                or self.gate_refine_names or self.gate_verify_names:
-            if screen_count > 0:
-                names = (
-                    self.gate_screen_names
-                    + self.gate_refine_names
-                    + self.gate_verify_names)
-                invalid_screen = (
-                    len(self.gate_screen_names) != screen_count
-                    or len(set(names)) != len(names))
-            else:
-                names = self.gate_refine_names + self.gate_verify_names
-                invalid_screen = (
-                    bool(self.gate_screen_names)
-                    and self.gate_screen_names != self.gate_refine_names)
-            if invalid_screen \
-                    or len(set(names)) != len(names) \
-                    or len(self.gate_refine_names) != refine_count \
-                    or len(self.gate_verify_names) != verify_count:
-                raise ValueError(
-                    "saved VSSG S/G/V split has invalid size or duplicates")
-            missing = [name for name in names if name not in by_name]
-            if missing:
-                raise ValueError(
-                    f"saved VSSG gate cameras are missing from the scene: {missing}")
-            refine = [by_name[name] for name in self.gate_refine_names]
-            verify = [by_name[name] for name in self.gate_verify_names]
-            screen = (
-                refine if screen_count == 0
-                else [by_name[name] for name in self.gate_screen_names])
-        else:
-            # Give each independent split its own directional coverage. Keep
-            # the historical G/V selection unchanged, then draw S from the
-            # cameras that remain, so enabling S does not silently redefine
-            # either authoritative exact gate.
-            refine = farthest_point_gate_cameras(
-                cameras, refine_count, seed=self.gate_seed,
-                name_fn=self._camera_name)
-            refine = _repair_directional_gate_quotas(
-                refine, cameras, cameras, self._camera_name)
-            refine_names = {
-                self._camera_name(camera) for camera in refine}
-            remaining = [
-                camera for camera in cameras
-                if self._camera_name(camera) not in refine_names
-            ]
-            verify = farthest_point_gate_cameras(
-                remaining, verify_count, seed=self.gate_seed + 1,
-                name_fn=self._camera_name)
-            verify = _repair_directional_gate_quotas(
-                verify, remaining, cameras, self._camera_name)
-            self.gate_refine_names = [
-                self._camera_name(camera) for camera in refine]
-            self.gate_verify_names = [
-                self._camera_name(camera) for camera in verify]
-            if screen_count > 0:
-                heldout_names = (
-                    set(self.gate_refine_names)
-                    | set(self.gate_verify_names))
-                screen_pool = [
-                    camera for camera in cameras
-                    if self._camera_name(camera) not in heldout_names
-                ]
-                screen = farthest_point_gate_cameras(
-                    screen_pool, screen_count, seed=self.gate_seed + 2,
-                    name_fn=self._camera_name)
-                screen = _repair_directional_gate_quotas(
-                    screen, screen_pool, cameras, self._camera_name)
-                self.gate_screen_names = [
-                    self._camera_name(camera) for camera in screen]
-            else:
-                screen = refine
-                self.gate_screen_names = list(self.gate_refine_names)
-        if screen_count == 0:
-            self.gate_screen_names = list(self.gate_refine_names)
-        self._gate_screen_cameras = screen
-        self._gate_refine_cameras = refine
-        self._gate_verify_cameras = verify
-        # Establish a real object alias after G is assigned in legacy mode.
-        if screen_count == 0:
-            self._gate_screen_cameras = self._gate_refine_cameras
-        self._gate_screen_gts = [
-            camera.original_image.to(self.allocator.device).clamp(0.0, 1.0)
-            for camera in screen
-        ]
-        self._gate_refine_gts = [
-            camera.original_image.to(self.allocator.device).clamp(0.0, 1.0)
-            for camera in refine
-        ]
-        self._gate_verify_gts = [
-            camera.original_image.to(self.allocator.device).clamp(0.0, 1.0)
-            for camera in verify
-        ]
-        if screen_count == 0:
-            self._gate_screen_gts = self._gate_refine_gts
-        self._configured_scene_id = scene_id
-
-    def assert_topology_safe(self, iteration=None, event="topology change"):
-        """Fail before a topology mutation can invalidate an active trial."""
-        if not self.probation_active:
-            return
-        where = (
-            "" if iteration is None else f" at iteration {int(iteration)}")
-        raise RuntimeError(
-            f"cannot run {event}{where} during an active VSSG probation; "
-            "abort or finish the transaction before mutating Gaussian topology")
+        return self.growth_rule in SH_GRADIENT_RULES
 
     def state_dict(self):
         """Serializable dynamic state for an exact training resume."""
         allocator = self.allocator
         probe = allocator.probe
-        probation_state = None
-        if allocator.probe_aux is not None and (
-                float(probe.views) != 0.0
-                or int(probe.new_views) != 0
-                or float(allocator.probe_aux.views) != 0.0
-                or int(allocator.probe_aux.new_views) != 0
-                or self.window_camera_names
-                or self.window_snapshot_iter is not None):
-            raise RuntimeError(
-                "dual-cross CSA cannot checkpoint a partial frozen W batch")
-        if self.is_probation:
-            if float(probe.views) != 0.0 or int(probe.new_views) != 0 \
-                    or self.window_camera_names \
-                    or self.window_snapshot_iter is not None:
-                raise RuntimeError(
-                    "batch-frozen VSSG cannot checkpoint a partial W window")
-            trial = allocator.trial
-            probation_state = {
-                "config": {
-                    "probation_protocol": str(self.probation_protocol),
-                    "probe_time_semantics": self.probe_time_semantics,
-                    "adam_time_semantics":
-                        PROBATION_ADAM_TIME_SEMANTICS,
-                    "adam_eps": float(probe.adam_eps),
-                    "acceptance_semantics":
-                        PROBATION_ACCEPTANCE_SEMANTICS,
-                    "scheduler_semantics":
-                        PROBATION_SCHEDULER_SEMANTICS,
-                    "window_views": int(allocator.window_views),
-                    "probe_every": int(self.probe_every),
-                    "probe_batch_interval": int(self.probe_batch_interval),
-                    "steps": int(allocator.probation_steps),
-                    "cohort": int(allocator.probation_cohort),
-                    "beta": float(allocator.probation_beta),
-                    "coherence_min": float(
-                        allocator.probe_coherence_min),
-                    "modal_tail": bool(allocator.modal_tail),
-                    "proposal_semantics": (
-                        PROBATION_MODAL_TAIL_SEMANTICS
-                        if allocator.modal_tail
-                        else PROBATION_PROPOSAL_SEMANTICS),
-                    "dwell": int(allocator.probation_dwell),
-                    "retry": int(allocator.probation_retry),
-                    "lr": float(allocator.probation_lr),
-                    "selector": str(allocator.probation_selector),
-                    "gate_backoff": bool(allocator.gate_backoff),
-                    "tangent_endpoints": (
-                        str(allocator.tangent_endpoints)
-                        if allocator.probation_selector == "tangent"
-                        else None),
-                    "path_max_passes": (
-                        int(allocator.path_max_passes)
-                        if allocator.probation_selector == "tangent"
-                        and allocator.tangent_endpoints == "path"
-                        else None),
-                    "purify_steps": int(allocator.purify_steps),
-                    "purify_lr_scale": float(allocator.purify_lr_scale),
-                    "psnr_tol": float(allocator.gate_psnr_tol),
-                    "ssim_tol": float(allocator.gate_ssim_tol),
-                    "gate_certificate": str(
-                        allocator.gate_certificate),
-                    "gate_certificate_semantics": (
-                        PROBATION_GATE_CERTIFICATE_SEMANTICS
-                        if allocator.gate_certificate
-                        == "directional_crossfit"
-                        else "aggregate_mean_pareto_v1"),
-                    "gate_lcb_z": float(allocator.gate_lcb_z),
-                    "gate_null_ulps": int(
-                        allocator.gate_null_ulps),
-                    "screen_views": int(allocator.screen_views),
-                    "refine_views": int(allocator.refine_views),
-                    "verify_views": int(allocator.verify_views),
-                },
-                "next_eligible_iter": allocator.next_eligible_iter.detach(),
-                "last_trial_iter": allocator.last_trial_iter.detach(),
-                "coverage_events": allocator.coverage_events.detach(),
-                "coverage_owners": allocator.coverage_owners.detach(),
-                "trial": (
-                    None if trial is None else {
-                        key: value.detach() if torch.is_tensor(value) else value
-                        for key, value in trial.items()
-                    }),
-            }
 
-        def probe_payload(value, role):
+        def probe_payload(value):
             return {
-                "role": role,
+                "role": "single",
                 "num_points": int(value.num_points),
                 "num_sketches": int(value.num_sketches),
                 "max_band": int(value.max_band),
@@ -2268,26 +1502,14 @@ class AppearanceGrowthDriver:
                 "window_seed": int(value.window_seed),
                 "views": float(value.views),
                 "new_views": int(value.new_views),
-                "adam_eps": float(value.adam_eps),
                 "grad_sum": value.grad_sum.detach(),
                 "cross_inner_sum": value.cross_inner_sum.detach(),
                 "self_energy_sum": value.self_energy_sum.detach(),
-                "adam_direction_sum": value.adam_direction_sum.detach(),
-                "adam_ordered_cross_sum":
-                    value.adam_ordered_cross_sum.detach(),
-                "adam_direction_energy_sum":
-                    value.adam_direction_energy_sum.detach(),
                 "cross_valid": bool(value.cross_valid),
-                "score": (
-                    PROBATION_MODAL_TAIL_SEMANTICS
-                    if self.is_probation and allocator.modal_tail
-                    else PROBATION_PROPOSAL_SEMANTICS
-                    if self.is_probation
-                    else "cross_view_u1"),
+                "score": "cross_view_u1",
                 "time_semantics": (
                     self.probe_time_semantics
-                    if self.is_probation
-                    or self.probe_batch_mode == "frozen"
+                    if self.probe_batch_mode == "frozen"
                     else "streaming_v1"),
                 "sketch_sum": value.sketch_sum.detach(),
                 "visible_views": value.visible_views.detach(),
@@ -2308,9 +1530,6 @@ class AppearanceGrowthDriver:
                     allocator.probe_coherence_min),
                 "objective": allocator.objective,
                 "lambda_dssim": float(allocator.lambda_dssim),
-                "probe_semantics": (
-                    DUAL_PROBE_SEMANTICS
-                    if allocator.probe_stat == "dual_cross" else None),
                 "pareto_gate": allocator.pareto_gate,
                 "pareto_gain": float(allocator.pareto_gain),
                 "pareto_epsilon": float(allocator.pareto_epsilon),
@@ -2327,14 +1546,7 @@ class AppearanceGrowthDriver:
                 "version": int(allocator.version),
                 "epoch": int(allocator.epoch),
                 "stats": dict(allocator.stats),
-                "probation": probation_state,
-                "probe": probe_payload(
-                    probe,
-                    "psnr" if allocator.probe_stat == "dual_cross"
-                    else "single"),
-                "probe_aux": (
-                    probe_payload(allocator.probe_aux, "ssim")
-                    if allocator.probe_aux is not None else None),
+                "probe": probe_payload(probe),
                 "metric_band_events": (
                     allocator.metric_band_events.detach()
                     if allocator.metric_band_events is not None else None),
@@ -2349,8 +1561,7 @@ class AppearanceGrowthDriver:
                 "window_snapshot_iter": self.window_snapshot_iter,
                 "probe_time_semantics": (
                     self.probe_time_semantics
-                    if self.is_probation
-                    or self.probe_batch_mode == "frozen"
+                    if self.probe_batch_mode == "frozen"
                     else "streaming_v1"),
                 "probe_batch_mode": self.probe_batch_mode,
                 "probe_batch_interval": int(self.probe_batch_interval),
@@ -2359,11 +1570,7 @@ class AppearanceGrowthDriver:
                     self.frozen_probe_render_count),
                 "frozen_probe_batch_count": int(
                     self.frozen_probe_batch_count),
-                "gate_seed": int(self.gate_seed),
                 "growth_end_iter": int(self.growth_end_iter),
-                "gate_screen_names": list(self.gate_screen_names),
-                "gate_refine_names": list(self.gate_refine_names),
-                "gate_verify_names": list(self.gate_verify_names),
             },
         }
 
@@ -2386,7 +1593,6 @@ class AppearanceGrowthDriver:
 
         allocator = self.allocator
         probe = allocator.probe
-        probe_aux = allocator.probe_aux
         current_device = probe.grad_sum.device
         current_points = int(probe.num_points)
 
@@ -2427,215 +1633,31 @@ class AppearanceGrowthDriver:
         saved_probe = allocator_state.get("probe") or {}
         if not isinstance(saved_probe, dict):
             raise TypeError("CSA probe state must be a dict")
-        saved_probe_aux = allocator_state.get("probe_aux")
-        if saved_probe_aux is not None \
-                and not isinstance(saved_probe_aux, dict):
-            raise TypeError("CSA auxiliary probe state must be a dict")
         saved_metric_band_events = allocator_state.get(
             "metric_band_events")
         saved_stats_for_objective = allocator_state.get("stats") or {}
         if not isinstance(saved_stats_for_objective, dict):
             raise TypeError("CSA allocator stats must be a dict")
-        saved_probation = allocator_state.get("probation")
-        if saved_probation is not None and not isinstance(saved_probation, dict):
-            raise TypeError("CSA probation state must be a dict")
         saved_driver = state.get("driver") or {}
         if not isinstance(saved_driver, dict):
             raise TypeError("CSA driver state payload must be a dict")
 
-        discard_legacy_probation_window = False
-        saved_mode_hint = str(allocator_state.get("mode", allocator.mode))
-        if allocator.mode == "probation" \
-                and (saved_mode_hint == "probation"
-                     or saved_probation is not None):
-            saved_probation_config = (
-                {} if saved_probation is None
-                else saved_probation.get("config") or {})
-            if not isinstance(saved_probation_config, dict):
-                raise TypeError("CSA probation config must be a dict")
-            if format_version >= 6:
-                if "screen_views" not in saved_probation_config:
-                    raise ValueError(
-                        "VSSG v6 checkpoint misses screen_views")
-                saved_screen_views = saved_probation_config["screen_views"]
-                if type(saved_screen_views) is not int \
-                        or saved_screen_views != allocator.screen_views:
-                    raise ValueError(
-                        "VSSG screen_views changed from "
-                        f"{saved_screen_views} to "
-                        f"{allocator.screen_views}")
-                if "gate_screen_names" not in saved_driver:
-                    raise ValueError(
-                        "VSSG v6 checkpoint misses gate_screen_names")
-            declared_semantics = {
-                value for value in (
-                    saved_probation_config.get("probe_time_semantics"),
-                    saved_probe.get("time_semantics"),
-                    saved_driver.get("probe_time_semantics"),
-                )
-                if value is not None
-            }
-            if len(declared_semantics) > 1:
-                raise ValueError(
-                    "checkpoint disagrees on VSSG probe time semantics")
-            saved_semantics = (
-                next(iter(declared_semantics))
-                if declared_semantics else None)
-            if saved_semantics is not None \
-                    and saved_semantics != PROBATION_PROBE_SEMANTICS:
-                raise ValueError(
-                    f"VSSG probe time semantics {saved_semantics!r} are "
-                    f"incompatible with {PROBATION_PROBE_SEMANTICS!r}")
-            saved_partial_window = (
-                float(saved_probe.get("views", 0.0)) != 0.0
-                or int(saved_probe.get("new_views", 0)) != 0
-                or bool(saved_driver.get("window_camera_names", ()))
-                or saved_driver.get("window_snapshot_iter") is not None)
-            if saved_semantics is None:
-                if saved_probation is not None \
-                        and saved_probation.get("trial") is not None:
-                    raise ValueError(
-                        "legacy active VSSG trial has no batch-frozen W "
-                        "provenance; resume from a pre-trial checkpoint")
-                discard_legacy_probation_window = saved_partial_window
-            elif saved_partial_window:
-                raise ValueError(
-                    "batch-frozen VSSG checkpoint contains a partial W window")
-
-        probation_history = False
-        if saved_probation is not None:
-            probation_history = saved_probation.get("trial") is not None
-            for name in ("coverage_events", "coverage_owners"):
-                value = saved_probation.get(name)
-                if torch.is_tensor(value) \
-                        and bool(torch.count_nonzero(value)):
-                    probation_history = True
         allocator_history = (
             int(allocator_state.get("epoch", 0)) > 0
             or float(saved_probe.get("views", 0.0)) > 0.0
             or int(saved_probe.get("new_views", 0)) > 0
-            or (
-                saved_probe_aux is not None
-                and (
-                    float(saved_probe_aux.get("views", 0.0)) > 0.0
-                    or int(saved_probe_aux.get("new_views", 0)) > 0))
             or any(int(value) != 0
                    for value in saved_stats_for_objective.values())
             or (
                 torch.is_tensor(saved_metric_band_events)
                 and bool(torch.count_nonzero(saved_metric_band_events)))
-            or probation_history
             or int(saved_driver.get("stale_events", 0)) > 0
             or bool(saved_driver.get("stopped", False))
             or bool(saved_driver.get("window_camera_names", ())))
-        if allocator.mode == "probation" \
-                and format_version < 19 \
-                and allocator_history:
-            raise ValueError(
-                "VSSG checkpoints with history predate the current "
-                "optimizer-aware W / native standard-loss S / strict G-V "
-                "acceptance protocol; "
-                "resume from a clean pre-CSA handoff")
-        legacy_independent_screen_branch = (
-            allocator.mode == "probation"
-            and format_version < 6
-            and allocator.screen_views > 0)
-        if legacy_independent_screen_branch:
-            if allocator_history:
-                raise ValueError(
-                    "a legacy checkpoint with VSSG history cannot acquire an "
-                    "independent S split; branch from a pre-CSA handoff")
-            # No proposal, probe, or validation decision has used the old
-            # gate identities.  Start the dynamic protocol pristine so
-            # configure_scene can deterministically build a complete,
-            # pairwise-disjoint S/G/V split instead of inheriting legacy S=G.
-            print(
-                "[VSSG] branching history-free legacy checkpoint into an "
-                "independent S/G/V protocol; dynamic driver state starts fresh")
-            return
-        if format_version >= 6 \
-                and allocator.mode == "probation" \
-                and allocator_history:
-            probation_config = (
-                {} if saved_probation is None
-                else saved_probation.get("config") or {})
-            required_split_config = {
-                "screen_views", "refine_views", "verify_views"}
-            missing_split_config = sorted(
-                required_split_config - set(probation_config))
-            if missing_split_config:
-                raise ValueError(
-                    "historical VSSG checkpoint misses split config "
-                    f"{missing_split_config}")
-            split_counts = (
-                int(probation_config["screen_views"]),
-                int(probation_config["refine_views"]),
-                int(probation_config["verify_views"]),
-            )
-            split_names = []
-            for name in (
-                    "gate_screen_names",
-                    "gate_refine_names",
-                    "gate_verify_names"):
-                values = saved_driver.get(name)
-                if not isinstance(values, (list, tuple)) \
-                        or not all(isinstance(value, str) for value in values):
-                    raise ValueError(
-                        f"historical VSSG checkpoint has invalid {name}")
-                split_names.append(list(values))
-            screen_names, refine_names, verify_names = split_names
-            if split_counts[0] == 0:
-                populated = bool(
-                    screen_names or refine_names or verify_names)
-                valid_split = (
-                    not populated
-                    or (
-                        screen_names == refine_names
-                        and len(refine_names) == split_counts[1]
-                        and len(verify_names) == split_counts[2]
-                        and len(set(refine_names + verify_names))
-                        == len(refine_names) + len(verify_names)))
-            else:
-                all_gate_names = (
-                    screen_names + refine_names + verify_names)
-                valid_split = (
-                    len(screen_names) == split_counts[0]
-                    and len(refine_names) == split_counts[1]
-                    and len(verify_names) == split_counts[2]
-                    and len(set(all_gate_names)) == len(all_gate_names))
-            if not valid_split:
-                raise ValueError(
-                    "historical VSSG checkpoint does not contain a complete "
-                    "pairwise-disjoint S/G/V split")
-            saved_trial = (
-                None if saved_probation is None
-                else saved_probation.get("trial"))
-            if saved_trial is not None:
-                sealed_names = set(
-                    screen_names + refine_names + verify_names)
-                for name in (
-                        "probe_camera_names",
-                        "training_camera_names"):
-                    values = saved_trial.get(name, ())
-                    if not isinstance(values, (list, tuple)) \
-                            or not all(
-                                isinstance(value, str) for value in values):
-                        raise ValueError(
-                            f"active VSSG trial has invalid {name}")
-                    overlap = sealed_names.intersection(values)
-                    if overlap:
-                        raise ValueError(
-                            "active VSSG trial reuses sealed S/G/V cameras in "
-                            f"{name}: {sorted(overlap)}")
-        if format_version < 3 and allocator.mode == "probation" \
-                and allocator_history:
-            raise ValueError(
-                "legacy VSSG history used the self-energy-biased probe; "
-                "branch v2 from a pre-CSA checkpoint")
 
         saved_mode = allocator_state.get("mode")
         if saved_mode is not None and str(saved_mode) != allocator.mode:
-            if allocator_history:
+            if allocator_history or str(saved_mode) not in ("v4", "exchange"):
                 raise ValueError(
                     f"CSA state allocator mode is {saved_mode!r}, current mode "
                     f"is {allocator.mode!r}; branch only from a pre-CSA "
@@ -2655,9 +1677,6 @@ class AppearanceGrowthDriver:
         objective_history = (
             int(allocator_state.get("epoch", 0)) > 0
             or float(saved_probe.get("views", 0.0)) > 0.0
-            or (
-                saved_probe_aux is not None
-                and float(saved_probe_aux.get("views", 0.0)) > 0.0)
             or any(int(value) != 0
                    for value in saved_stats_for_objective.values()))
         objective_mismatch = saved_objective != allocator.objective
@@ -2675,7 +1694,7 @@ class AppearanceGrowthDriver:
         screen_mismatch = (
             saved_probe_stat != allocator.probe_stat
             or (
-                saved_probe_stat in ("cross", "dual_cross")
+                saved_probe_stat == "cross"
                 and allocator.probe_stat == saved_probe_stat
                 and saved_probe_coherence_min
                 != allocator.probe_coherence_min))
@@ -2683,15 +1702,6 @@ class AppearanceGrowthDriver:
             raise ValueError(
                 "CSA probe screen differs from a checkpoint with existing "
                 "probe/allocation history; branch from a pre-CSA checkpoint")
-        saved_probe_semantics = allocator_state.get("probe_semantics")
-        if allocator.probe_stat == "dual_cross" and objective_history:
-            if saved_probe_semantics != DUAL_PROBE_SEMANTICS:
-                raise ValueError(
-                    "dual-cross checkpoint lacks the exact frozen split/MGDA "
-                    "protocol declaration; branch from a pre-CSA checkpoint")
-            if saved_probe_aux is None:
-                raise ValueError(
-                    "dual-cross checkpoint with history lacks the DSSIM probe")
         saved_pareto_gate = str(
             allocator_state.get("pareto_gate", "relative"))
         saved_pareto_config = (
@@ -2773,352 +1783,13 @@ class AppearanceGrowthDriver:
                 "checkpoint contains metric-gate band-opportunity history "
                 "under a non-metric allocator")
 
-        probation_state = allocator_state.get("probation")
-        if probation_state is not None:
-            if allocator.mode != "probation":
-                raise ValueError(
-                    "checkpoint contains VSSG probation state but current "
-                    "allocator is not probation")
-            if not isinstance(probation_state, dict):
-                raise TypeError("CSA probation state must be a dict")
-            saved_config = probation_state.get("config")
-            if saved_config is None and allocator_history:
-                raise ValueError(
-                    "historical VSSG checkpoint has no probation config; "
-                    "branch from a pre-CSA checkpoint with no allocation history")
-            if saved_config is not None:
-                if not isinstance(saved_config, dict):
-                    raise TypeError("CSA probation config must be a dict")
-                current_config = {
-                    "probation_protocol": str(self.probation_protocol),
-                    "probe_time_semantics": self.probe_time_semantics,
-                    "adam_time_semantics":
-                        PROBATION_ADAM_TIME_SEMANTICS,
-                    "adam_eps": float(probe.adam_eps),
-                    "acceptance_semantics":
-                        PROBATION_ACCEPTANCE_SEMANTICS,
-                    "scheduler_semantics":
-                        PROBATION_SCHEDULER_SEMANTICS,
-                    "window_views": int(allocator.window_views),
-                    "probe_every": int(self.probe_every),
-                    "probe_batch_interval": int(self.probe_batch_interval),
-                    "steps": int(allocator.probation_steps),
-                    "cohort": int(allocator.probation_cohort),
-                    "beta": float(allocator.probation_beta),
-                    "coherence_min": float(
-                        allocator.probe_coherence_min),
-                    "modal_tail": bool(allocator.modal_tail),
-                    "proposal_semantics": (
-                        PROBATION_MODAL_TAIL_SEMANTICS
-                        if allocator.modal_tail
-                        else PROBATION_PROPOSAL_SEMANTICS),
-                    "dwell": int(allocator.probation_dwell),
-                    "retry": int(allocator.probation_retry),
-                    "lr": float(allocator.probation_lr),
-                    "selector": str(allocator.probation_selector),
-                    "gate_backoff": bool(allocator.gate_backoff),
-                    "tangent_endpoints": (
-                        str(allocator.tangent_endpoints)
-                        if allocator.probation_selector == "tangent"
-                        else None),
-                    "path_max_passes": (
-                        int(allocator.path_max_passes)
-                        if allocator.probation_selector == "tangent"
-                        and allocator.tangent_endpoints == "path"
-                        else None),
-                    "purify_steps": int(allocator.purify_steps),
-                    "purify_lr_scale": float(allocator.purify_lr_scale),
-                    "psnr_tol": float(allocator.gate_psnr_tol),
-                    "ssim_tol": float(allocator.gate_ssim_tol),
-                    "gate_certificate": str(
-                        allocator.gate_certificate),
-                    "gate_certificate_semantics": (
-                        PROBATION_GATE_CERTIFICATE_SEMANTICS
-                        if allocator.gate_certificate
-                        == "directional_crossfit"
-                        else "aggregate_mean_pareto_v1"),
-                    "gate_lcb_z": float(allocator.gate_lcb_z),
-                    "gate_null_ulps": int(
-                        allocator.gate_null_ulps),
-                    "screen_views": int(allocator.screen_views),
-                    "refine_views": int(allocator.refine_views),
-                    "verify_views": int(allocator.verify_views),
-                }
-                if format_version >= 12 \
-                        and "probation_protocol" not in saved_config:
-                    raise ValueError(
-                        "VSSG checkpoint lacks its probation protocol")
-                protocol_fields = (
-                    "gate_backoff", "tangent_endpoints", "path_max_passes",
-                    "adam_time_semantics", "adam_eps",
-                    "acceptance_semantics",
-                    "scheduler_semantics")
-                if allocator_history:
-                    new_protocol_fields = (
-                        "modal_tail", "proposal_semantics",
-                        "gate_certificate", "gate_certificate_semantics",
-                        "gate_lcb_z", "gate_null_ulps")
-                    if format_version >= 7:
-                        protocol_fields += new_protocol_fields
-                    elif allocator.modal_tail \
-                            or allocator.gate_certificate \
-                            != "mean":
-                        missing_new = [
-                            name for name in new_protocol_fields
-                            if name not in saved_config]
-                        if missing_new:
-                            raise ValueError(
-                                "historical VSSG checkpoint predates the "
-                                "modal-tail/directional-certificate protocol; "
-                                "branch from a pre-CSA checkpoint")
-                    missing_protocol = [
-                        name for name in protocol_fields
-                        if name not in saved_config]
-                    if missing_protocol:
-                        raise ValueError(
-                            "historical VSSG checkpoint predates strict "
-                            "owner-attribution/row-local-Adam resume fields "
-                            f"{missing_protocol}; branch the new protocol from "
-                            "a pre-CSA checkpoint with no allocation history")
-                    if allocator.probe_coherence_min > 0.0 \
-                            and "coherence_min" not in saved_config:
-                            raise ValueError(
-                                "historical VSSG checkpoint predates the probe "
-                                "coherence protocol; branch from a pre-CSA "
-                                "checkpoint with no allocation history")
-                    if format_version >= 12:
-                        protocol_fields += ("probation_protocol",)
-                    elif self.probation_protocol != "private_next_band":
-                        raise ValueError(
-                            "historical VSSG checkpoint predates probation "
-                            "protocol identity; branch the new protocol from "
-                            "a pre-CSA checkpoint")
-                    for name, value in current_config.items():
-                        if name not in saved_config:
-                            continue
-                        if saved_config[name] != value:
-                            raise ValueError(
-                                f"VSSG config {name} changed from "
-                                f"{saved_config[name]} to {value}")
-                else:
-                    mismatched = [
-                        name for name, value in current_config.items()
-                        if name in saved_config
-                        and saved_config[name] != value]
-                    if mismatched:
-                        print(
-                            "[VSSG] branching a history-free checkpoint under "
-                            "new probation config fields "
-                            f"{mismatched}; dynamic state starts pristine")
-            for name in (
-                    "next_eligible_iter", "last_trial_iter",
-                    "coverage_events", "coverage_owners"):
-                if name in probation_state:
-                    checked_copy(
-                        f"probation.{name}", probation_state[name],
-                        getattr(allocator, name))
-            saved_trial = probation_state.get("trial")
-            if saved_trial is None:
-                allocator.trial = None
-            else:
-                if format_version < 3:
-                    raise ValueError(
-                        "legacy active VSSG trial stored provisional rows in "
-                        "the base model; resume from a pre-trial checkpoint")
-                if not isinstance(saved_trial, dict):
-                    raise TypeError("CSA active probation state must be a dict")
-                required = {
-                    "start_iter", "deadline", "steps", "base_levels",
-                    "owners", "bands", "priorities", "values", "m", "v",
-                    "row_steps", "primary_band", "lr", "beta1", "beta2",
-                    "eps", "finite",
-                }
-                if format_version >= 4:
-                    required.update({
-                        "probe_time_semantics", "probe_snapshot_iter",
-                        "probe_camera_names",
-                    })
-                inplace_state = (
-                    self.probation_protocol
-                    == "inplace_main_loss_lease")
-                if inplace_state:
-                    if format_version < 14:
-                        raise ValueError(
-                            "in-place lease cannot resume a pre-v14 active "
-                            "probation checkpoint")
-                    required.update({
-                        "inplace", "protocol", "provisional_levels"})
-                missing = sorted(required - set(saved_trial))
-                if missing:
-                    raise ValueError(
-                        f"CSA active probation state misses fields {missing}")
-                tensor_fields = (
-                    "base_levels", "owners", "bands", "priorities",
-                    "values", "m", "v", "row_steps")
-                if inplace_state:
-                    tensor_fields += ("provisional_levels",)
-                if "acceptance_order" in saved_trial:
-                    tensor_fields += ("acceptance_order",)
-                restored_trial = dict(saved_trial)
-                trial_semantics = restored_trial.get(
-                    "probe_time_semantics")
-                if trial_semantics is not None \
-                        and trial_semantics != PROBATION_PROBE_SEMANTICS:
-                    raise ValueError(
-                        "CSA probation trial has incompatible frozen-W "
-                        "provenance")
-                trial_camera_names = restored_trial.get(
-                    "probe_camera_names", ())
-                if not isinstance(trial_camera_names, (list, tuple)) \
-                        or not all(
-                            isinstance(name, str)
-                            for name in trial_camera_names) \
-                        or len(set(trial_camera_names)) \
-                        != len(trial_camera_names):
-                    raise ValueError(
-                        "CSA probation probe_camera_names must be unique strings")
-                if "probe_snapshot_iter" in restored_trial:
-                    restored_trial["probe_snapshot_iter"] = int(
-                        restored_trial["probe_snapshot_iter"])
-                restored_trial["probe_camera_names"] = list(
-                    trial_camera_names)
-                for name in tensor_fields:
-                    value = saved_trial[name]
-                    if not torch.is_tensor(value):
-                        raise TypeError(
-                            f"CSA probation trial {name} must be a tensor")
-                    if value.device != current_device:
-                        raise ValueError(
-                            f"CSA probation trial {name} is on {value.device}, "
-                            f"expected {current_device}")
-                    restored_trial[name] = value.detach().clone()
-                if tuple(restored_trial["base_levels"].shape) != (current_points,):
-                    raise ValueError(
-                        "CSA probation base_levels shape does not match points")
-                if inplace_state:
-                    if restored_trial["inplace"] is not True \
-                            or restored_trial["protocol"] \
-                            != "inplace_main_loss_lease":
-                        raise ValueError(
-                            "active in-place lease has invalid protocol state")
-                    if tuple(
-                            restored_trial["provisional_levels"].shape) \
-                            != (current_points,):
-                        raise ValueError(
-                            "in-place provisional_levels shape does not "
-                            "match points")
-                cohort = int(restored_trial["owners"].numel())
-                if cohort <= 0:
-                    raise ValueError(
-                        "CSA active probation cohort must be non-empty")
-                if tuple(restored_trial["bands"].shape) != (cohort,) \
-                        or tuple(restored_trial["priorities"].shape) != (cohort,):
-                    raise ValueError(
-                        "CSA probation cohort tensor shapes disagree")
-                owners = restored_trial["owners"]
-                bands = restored_trial["bands"]
-                if owners.dtype != torch.long or bands.dtype != torch.long:
-                    raise ValueError(
-                        "CSA probation owners/bands must be int64")
-                if int(owners.min().item()) < 0 \
-                        or int(owners.max().item()) >= current_points \
-                        or owners.unique().numel() != owners.numel():
-                    raise ValueError(
-                        "CSA probation owners are out of range or duplicated")
-                acceptance_order = restored_trial.get("acceptance_order")
-                if acceptance_order is not None:
-                    if acceptance_order.dtype != torch.long \
-                            or acceptance_order.ndim != 1 \
-                            or acceptance_order.numel() \
-                            > owners.numel() \
-                            or acceptance_order.unique().numel() \
-                            != acceptance_order.numel() \
-                            or not set(
-                                int(owner)
-                                for owner in acceptance_order.tolist()
-                            ).issubset(set(
-                                int(owner) for owner in owners.tolist())):
-                        raise ValueError(
-                            "CSA probation acceptance_order is not a unique "
-                            "one-dimensional cohort subset")
-                expected_bands = (
-                    restored_trial["base_levels"].long()[owners] + 1)
-                if not torch.equal(expected_bands, bands) \
-                        or int(bands.min().item()) < 1 \
-                        or int(bands.max().item()) > allocator.max_band:
-                    raise ValueError(
-                        "CSA probation bands are not valid adjacent targets")
-                if inplace_state:
-                    expected_provisional = \
-                        restored_trial["base_levels"].clone()
-                    expected_provisional[owners] = bands.to(
-                        dtype=expected_provisional.dtype)
-                    if not torch.equal(
-                            restored_trial["provisional_levels"],
-                            expected_provisional):
-                        raise ValueError(
-                            "in-place provisional levels do not match the "
-                            "fixed adjacent-band cohort")
-                primary_band = restored_trial["primary_band"]
-                if type(primary_band) is not int \
-                        or not bool((bands == primary_band).any()):
-                    raise ValueError(
-                        "CSA probation primary_band is invalid")
-                restored_trial["primary_band"] = int(primary_band)
-                if not bool(torch.isfinite(
-                        restored_trial["priorities"]).all()):
-                    raise ValueError(
-                        "CSA probation priorities must be finite")
-                if restored_trial["m"].ndim != 3 \
-                        or restored_trial["v"].shape != restored_trial["m"].shape \
-                        or restored_trial["values"].shape != restored_trial["m"].shape \
-                        or restored_trial["m"].shape[0] != cohort \
-                        or restored_trial["m"].shape[2] != 3:
-                    raise ValueError(
-                        "CSA probation compact Adam tensor shapes disagree")
-                expected_width = int(band_rows_tensor(bands).max().item())
-                if int(restored_trial["m"].shape[1]) != expected_width:
-                    raise ValueError(
-                        "CSA probation compact Adam width does not match "
-                        "the maximum target band")
-                if restored_trial["row_steps"].dtype != torch.int64 \
-                        or tuple(restored_trial["row_steps"].shape) != (cohort,) \
-                        or bool((restored_trial["row_steps"] < 0).any()) \
-                        or bool((
-                            restored_trial["row_steps"]
-                            > int(restored_trial["steps"])).any()):
-                    raise ValueError(
-                        "CSA probation row_steps are invalid")
-                if format_version >= 14 and not bool((
-                        restored_trial["row_steps"]
-                        == int(restored_trial["steps"])).all()):
-                    raise ValueError(
-                        "dense-step probation clocks must advance once per "
-                        "camera for every owner")
-                if "handoff_row_steps" in restored_trial:
-                    handoff_row_steps = restored_trial["handoff_row_steps"]
-                    if not torch.is_tensor(handoff_row_steps):
-                        raise TypeError(
-                            "CSA probation trial handoff_row_steps must be a tensor")
-                    if handoff_row_steps.device != current_device \
-                            or handoff_row_steps.dtype != torch.int64 \
-                            or tuple(handoff_row_steps.shape) != (cohort,) \
-                            or bool((handoff_row_steps < 0).any()):
-                        raise ValueError(
-                            "CSA probation handoff_row_steps are invalid")
-                    restored_trial["handoff_row_steps"] = \
-                        handoff_row_steps.detach().clone()
-                allocator.trial = restored_trial
-
         probe_state = allocator_state.get("probe", {})
         if probe_state is None:
             probe_state = {}
         if not isinstance(probe_state, dict):
             raise TypeError("CSA probe state must be a dict")
         saved_probe_role = probe_state.get("role")
-        expected_probe_role = (
-            "psnr" if allocator.probe_stat == "dual_cross"
-            else "single")
+        expected_probe_role = "single"
         if saved_probe_role is not None \
                 and saved_probe_role != expected_probe_role:
             raise ValueError(
@@ -3151,158 +1822,55 @@ class AppearanceGrowthDriver:
             raise ValueError(
                 f"CSA probe state has band_width {probe_band_width}, expected "
                 f"{probe.band_width}")
-        saved_adam_eps = probe_state.get("adam_eps")
-        if saved_adam_eps is not None \
-                and float(saved_adam_eps) != float(probe.adam_eps):
-            raise ValueError(
-                f"CSA probe Adam epsilon is {saved_adam_eps}, expected "
-                f"{probe.adam_eps}")
-        if allocator.mode == "probation" \
-                and format_version >= 15 \
-                and saved_adam_eps is None:
-            raise ValueError("VSSG v15 probe state misses adam_eps")
         saved_probe_score = probe_state.get("score")
-        expected_probe_score = (
-            PROBATION_MODAL_TAIL_SEMANTICS
-            if allocator.mode == "probation" and allocator.modal_tail
-            else PROBATION_PROPOSAL_SEMANTICS
-            if allocator.mode == "probation"
-            else "cross_view_u1")
+        expected_probe_score = "cross_view_u1"
         if saved_probe_score is not None \
                 and saved_probe_score != expected_probe_score:
-            if allocator.mode == "probation" \
-                    and format_version < 15 \
-                    and not allocator_history:
-                discard_legacy_probation_window = True
-            else:
-                raise ValueError(
-                    f"CSA probe score {saved_probe_score!r} is incompatible "
-                    f"with {expected_probe_score!r}")
-        if not discard_legacy_probation_window:
-            saved_grad_sum = probe_state.get("grad_sum")
-            if torch.is_tensor(saved_grad_sum):
-                if saved_grad_sum.shape[:1] == (current_points,):
-                    probe._ensure_rows()
-                elif saved_grad_sum.shape[:1] == (0,):
-                    probe._alloc_rows(0)
-            for name in (
-                    "grad_sum", "cross_inner_sum",
-                    "self_energy_sum",
-                    "adam_direction_sum",
-                    "adam_ordered_cross_sum",
-                    "adam_direction_energy_sum",
-                    "sketch_sum", "visible_views"):
-                if name in probe_state:
-                    if name == "sketch_sum" and legacy_unused_sketch:
-                        # Older csa_sketches=0 runs still allocated one unused
-                        # sketch.  Its values never entered exact/probation
-                        # decisions, so dropping it preserves the run state.
-                        continue
-                    checked_copy(
-                        f"probe.{name}", probe_state[name],
-                        getattr(probe, name))
-                elif allocator.mode == "probation" and format_version >= 15:
-                    raise ValueError(
-                        f"VSSG v15 probe state misses {name}")
-            if "self_energy_sum" not in probe_state and probe.grad_sum.shape[0] > 0:
-                # Algebraically recover the per-view self term from the two
-                # statistics stored by older checkpoints:
-                # ||sum_v g_v||^2 = sum_v ||g_v||^2
-                #                       + 2 sum_{s<t}<g_s,g_t>.
-                recovered = (
-                    probe.grad_sum.reshape(
-                        probe.grad_sum.shape[0], probe.probe_scalars)
-                    .square().sum(dim=1)
-                    - 2.0 * probe.cross_inner_sum)
-                probe.self_energy_sum.copy_(recovered.clamp_min_(0.0))
-            if "cross_valid" in probe_state:
-                probe.cross_valid = bool(probe_state["cross_valid"])
-            elif float(probe_state.get("views", 0.0)) > 0.0:
-                # A partial legacy window does not contain enough information to
-                # reconstruct pairwise cross-view consistency.
-                probe.cross_valid = False
+            raise ValueError(
+                f"CSA probe score {saved_probe_score!r} is incompatible "
+                f"with {expected_probe_score!r}")
+        saved_grad_sum = probe_state.get("grad_sum")
+        if torch.is_tensor(saved_grad_sum):
+            if saved_grad_sum.shape[:1] == (current_points,):
+                probe._ensure_rows()
+            elif saved_grad_sum.shape[:1] == (0,):
+                probe._alloc_rows(0)
+        for name in (
+                "grad_sum", "cross_inner_sum",
+                "self_energy_sum",
+                "sketch_sum", "visible_views"):
+            if name in probe_state:
+                if name == "sketch_sum" and legacy_unused_sketch:
+                    # Older csa_sketches=0 runs still allocated one unused
+                    # sketch.  Its values never entered exact
+                    # decisions, so dropping it preserves the run state.
+                    continue
+                checked_copy(
+                    f"probe.{name}", probe_state[name],
+                    getattr(probe, name))
+        if "self_energy_sum" not in probe_state and probe.grad_sum.shape[0] > 0:
+            # Algebraically recover the per-view self term from the two
+            # statistics stored by older checkpoints:
+            # ||sum_v g_v||^2 = sum_v ||g_v||^2
+            #                       + 2 sum_{s<t}<g_s,g_t>.
+            recovered = (
+                probe.grad_sum.reshape(
+                    probe.grad_sum.shape[0], probe.probe_scalars)
+                .square().sum(dim=1)
+                - 2.0 * probe.cross_inner_sum)
+            probe.self_energy_sum.copy_(recovered.clamp_min_(0.0))
+        if "cross_valid" in probe_state:
+            probe.cross_valid = bool(probe_state["cross_valid"])
+        elif float(probe_state.get("views", 0.0)) > 0.0:
+            # A partial legacy window does not contain enough information to
+            # reconstruct pairwise cross-view consistency.
+            probe.cross_valid = False
         if "window_seed" in probe_state:
             probe.window_seed = int(probe_state["window_seed"])
-        if "views" in probe_state and not discard_legacy_probation_window:
+        if "views" in probe_state:
             probe.views = float(probe_state["views"])
-        if "new_views" in probe_state and not discard_legacy_probation_window:
+        if "new_views" in probe_state:
             probe.new_views = int(probe_state["new_views"])
-        if discard_legacy_probation_window:
-            probe.reset(
-                current_points, window_seed=probe.window_seed)
-            print(
-                "[VSSG] discarded legacy streaming partial W window; "
-                "future probes use atomic batch-frozen semantics")
-
-        if probe_aux is not None:
-            if saved_probe_aux is None:
-                if objective_history:
-                    raise ValueError(
-                        "dual-cross checkpoint with history lacks its "
-                        "DSSIM probe state")
-            else:
-                if saved_probe_aux.get("role") != "ssim":
-                    raise ValueError(
-                        "dual-cross auxiliary probe role must be 'ssim'")
-                for name, expected in (
-                        ("num_points", probe_aux.num_points),
-                        ("num_sketches", probe_aux.num_sketches),
-                        ("max_band", probe_aux.max_band),
-                        ("band_width", probe_aux.band_width)):
-                    value = saved_probe_aux.get(name)
-                    if value is not None and int(value) != int(expected):
-                        raise ValueError(
-                            f"CSA auxiliary probe {name} is {value}, "
-                            f"expected {expected}")
-                if saved_probe_aux.get("score") not in (
-                        None, "cross_view_u1"):
-                    raise ValueError(
-                        "CSA auxiliary probe score is incompatible with "
-                        "cross_view_u1")
-                saved_aux_grad_sum = saved_probe_aux.get("grad_sum")
-                if torch.is_tensor(saved_aux_grad_sum):
-                    if saved_aux_grad_sum.shape[:1] == (probe_aux.num_points,):
-                        probe_aux._ensure_rows()
-                    elif saved_aux_grad_sum.shape[:1] == (0,):
-                        probe_aux._alloc_rows(0)
-                for name in (
-                        "grad_sum", "cross_inner_sum",
-                        "self_energy_sum", "sketch_sum",
-                        "visible_views"):
-                    if name in saved_probe_aux:
-                        checked_copy(
-                            f"probe_aux.{name}",
-                            saved_probe_aux[name],
-                            getattr(probe_aux, name))
-                if "cross_valid" in saved_probe_aux:
-                    probe_aux.cross_valid = bool(
-                        saved_probe_aux["cross_valid"])
-                elif float(saved_probe_aux.get("views", 0.0)) > 0.0:
-                    probe_aux.cross_valid = False
-                if "window_seed" in saved_probe_aux:
-                    probe_aux.window_seed = int(
-                        saved_probe_aux["window_seed"])
-                if "views" in saved_probe_aux:
-                    probe_aux.views = float(saved_probe_aux["views"])
-                if "new_views" in saved_probe_aux:
-                    probe_aux.new_views = int(
-                        saved_probe_aux["new_views"])
-                if "self_energy_sum" not in saved_probe_aux:
-                    recovered_aux = (
-                        probe_aux.grad_sum.reshape(
-                            probe_aux.num_points,
-                            probe_aux.probe_scalars)
-                        .square().sum(dim=1)
-                        - 2.0 * probe_aux.cross_inner_sum)
-                    probe_aux.self_energy_sum.copy_(
-                        recovered_aux.clamp_min_(0.0))
-            if (
-                    float(probe.views) != 0.0
-                    or int(probe.new_views) != 0
-                    or float(probe_aux.views) != 0.0
-                    or int(probe_aux.new_views) != 0):
-                raise ValueError(
-                    "dual-cross checkpoint contains a partial frozen W batch")
 
         driver_state = state.get("driver", {})
         if driver_state is None:
@@ -3323,35 +1891,25 @@ class AppearanceGrowthDriver:
             self.stale_events = int(driver_state["stale_events"])
         if "stopped" in driver_state:
             self.stopped = bool(driver_state["stopped"])
-        saved_batch_interval = driver_state.get("probe_batch_interval")
-        if saved_batch_interval is not None \
-                and allocator.mode == "probation" \
-                and int(saved_batch_interval) != self.probe_batch_interval:
-            raise ValueError(
-                f"VSSG probe batch interval changed from "
-                f"{saved_batch_interval} to {self.probe_batch_interval}")
         if "next_frozen_probe_iter" in driver_state:
             self.next_frozen_probe_iter = int(
                 driver_state["next_frozen_probe_iter"])
             if self.next_frozen_probe_iter < 0:
                 raise ValueError(
-                    "VSSG next_frozen_probe_iter must be non-negative")
+                    "CSA next_frozen_probe_iter must be non-negative")
         if "frozen_probe_render_count" in driver_state:
             self.frozen_probe_render_count = int(
                 driver_state["frozen_probe_render_count"])
             if self.frozen_probe_render_count < 0:
                 raise ValueError(
-                    "VSSG frozen probe render count must be non-negative")
+                    "CSA frozen probe render count must be non-negative")
         if "frozen_probe_batch_count" in driver_state:
             self.frozen_probe_batch_count = int(
                 driver_state["frozen_probe_batch_count"])
             if self.frozen_probe_batch_count < 0:
                 raise ValueError(
-                    "VSSG frozen probe batch count must be non-negative")
-        if discard_legacy_probation_window:
-            self.window_camera_names.clear()
-            self.window_snapshot_iter = None
-        elif "window_camera_names" in driver_state:
+                    "CSA frozen probe batch count must be non-negative")
+        if "window_camera_names" in driver_state:
             saved_names = driver_state["window_camera_names"]
             if not isinstance(saved_names, (list, tuple)) \
                     or not all(isinstance(name, str) for name in saved_names):
@@ -3373,93 +1931,11 @@ class AppearanceGrowthDriver:
             print("[CSA] legacy checkpoint has an unidentified partial probe "
                   "window; resetting W to preserve held-out disjointness")
             probe.reset(current_points, window_seed=probe.window_seed)
-        if not discard_legacy_probation_window \
-                and "window_snapshot_iter" in driver_state:
+        if "window_snapshot_iter" in driver_state:
             saved_snapshot_iter = driver_state["window_snapshot_iter"]
             self.window_snapshot_iter = (
                 None if saved_snapshot_iter is None
                 else int(saved_snapshot_iter))
-        if "gate_seed" in driver_state:
-            saved_seed = int(driver_state["gate_seed"])
-            if self.is_probation and saved_seed != self.gate_seed:
-                raise ValueError(
-                    f"VSSG gate seed changed from {saved_seed} to {self.gate_seed}")
-        if "growth_end_iter" in driver_state:
-            saved_end = int(driver_state["growth_end_iter"])
-            if self.is_probation and saved_end != self.growth_end_iter:
-                raise ValueError(
-                    f"VSSG growth end changed from {saved_end} to "
-                    f"{self.growth_end_iter}")
-        for name in (
-                "gate_screen_names",
-                "gate_refine_names",
-                "gate_verify_names"):
-            if name not in driver_state:
-                continue
-            names = driver_state[name]
-            if not isinstance(names, (list, tuple)) \
-                    or not all(isinstance(value, str) for value in names) \
-                    or len(set(names)) != len(names):
-                raise ValueError(f"VSSG {name} must be a unique string list")
-            setattr(self, name, list(names))
-        if self.is_probation:
-            if format_version < 6:
-                self.gate_screen_names = list(self.gate_refine_names)
-            elif allocator.screen_views == 0:
-                if self.gate_screen_names != self.gate_refine_names:
-                    raise ValueError(
-                        "legacy-alias S must exactly match G in a VSSG "
-                        "checkpoint")
-            else:
-                names = (
-                    self.gate_screen_names
-                    + self.gate_refine_names
-                    + self.gate_verify_names)
-                populated = bool(names)
-                if populated and (
-                        len(self.gate_screen_names)
-                        != allocator.screen_views
-                        or len(self.gate_refine_names)
-                        != allocator.refine_views
-                        or len(self.gate_verify_names)
-                        != allocator.verify_views
-                        or len(set(names)) != len(names)):
-                    raise ValueError(
-                        "VSSG checkpoint S/G/V names have invalid sizes "
-                        "or overlap")
-
-    @torch.no_grad()
-    def validate_active_trial_model(self, gaussians):
-        """Bind restored driver state to the exact persisted dense model."""
-        if not self.probation_active:
-            return
-        trial = self.allocator.trial
-        if self.probation_protocol != "inplace_main_loss_lease":
-            if not torch.equal(
-                    gaussians.csa_levels, trial["base_levels"]):
-                raise RuntimeError(
-                    "restored private probation base levels do not match "
-                    "the model")
-            return
-        if getattr(gaussians, "csa_storage", None) != "dense":
-            raise RuntimeError(
-                "restored in-place lease requires dense SH storage")
-        if not torch.equal(
-                gaussians.csa_levels, trial["provisional_levels"]):
-            raise RuntimeError(
-                "restored in-place lease levels do not match the model")
-        for band in trial["bands"].unique().tolist():
-            positions = (trial["bands"] == int(band)).nonzero(
-                as_tuple=True)[0]
-            owners = trial["owners"][positions]
-            lo, hi = rest_coeff_count(
-                int(band) - 1), rest_coeff_count(int(band))
-            live = gaussians._features_rest[owners, lo:hi, :]
-            mirror = trial["values"][positions, : hi - lo, :]
-            if not torch.equal(live, mirror):
-                raise RuntimeError(
-                    "restored in-place lease coefficients do not match "
-                    "the row-local checkpoint mirror")
 
     @staticmethod
     def _camera_name(camera):
@@ -3485,7 +1961,7 @@ class AppearanceGrowthDriver:
         if len(cams) < count:
             raise RuntimeError(
                 f"CSA needs {count} fresh cameras but only {len(cams)} remain "
-                "after enforcing W/S/G/V disjointness")
+                "after enforcing W/G/V disjointness")
         if self.view_sampling == "random":
             self.rng.shuffle(cams)
             cams = cams[:count]
@@ -3851,20 +2327,12 @@ class AppearanceGrowthDriver:
     def _update_patience(self, summary):
         if self.patience <= 0:
             return
-        committed = summary["outcome"] in (
-            "commit", "probation-commit", "inplace-lease-commit")
+        committed = summary["outcome"] == "commit"
         self.stale_events = 0 if committed else self.stale_events + 1
         if self.stale_events >= self.patience:
             self.stopped = True
             print(f"[CSA] patience reached ({self.patience} events without commit), "
                   f"growth stopped at iter {summary['iter']}")
-
-
-
-
-
-
-
 
     @torch.no_grad()
     def _gather_probe_grad(self, gaussians, grad):
@@ -3923,17 +2391,12 @@ class AppearanceGrowthDriver:
         buf[gaussian, offset, :] = grad[source]
         return buf
 
-    def _probe_one_view(self, gaussians, camera, gt, objective=None):
+    def _probe_one_view(self, gaussians, camera, gt):
         """Return one next-band response without touching persistent state."""
         from flash4dgs.rendering import renderer as _gr
         render = _gr.render
         from flash4dgs.rendering.renderer import _use_packed_rasterizer
         from flash4dgs.growth.band_agreement import image_objective
-
-        if objective not in (None, "train"):
-            raise RuntimeError(
-                "CSA probes may differentiate only the unchanged 3DGS "
-                "L1+DSSIM loss")
 
         # Packed mode has no stored inactive rows, so temporarily attach a
         # full-width dense rest (active from packed, next bands zero, grad-on)
@@ -3998,20 +2461,13 @@ class AppearanceGrowthDriver:
                     gaussians.active_sh_degree_t = saved_deg_t
         return buf, pkg["radii"] > 0
 
-
-
     @torch.no_grad()
     def _discard_frozen_probe_window(self):
         probe = self.allocator.probe
         probe.reset(
             probe.num_points, window_seed=probe.window_seed)
-        if self.allocator.probe_aux is not None:
-            probe_aux = self.allocator.probe_aux
-            probe_aux.reset(
-                probe_aux.num_points, window_seed=probe_aux.window_seed)
         self.window_camera_names.clear()
         self.window_snapshot_iter = None
-
 
     def align_fresh_start_after(self, iteration):
         """Align a new frozen driver branch to the last completed train step."""
@@ -4020,12 +2476,7 @@ class AppearanceGrowthDriver:
                     "accepted": 0, "rejected": 0,
                     "promoted": 0, "demoted": 0} \
                 or float(self.allocator.probe.views) != 0.0 \
-                or int(self.allocator.probe.new_views) != 0 \
-                or (
-                    self.allocator.probe_aux is not None
-                    and (
-                        float(self.allocator.probe_aux.views) != 0.0
-                        or int(self.allocator.probe_aux.new_views) != 0)):
+                or int(self.allocator.probe.new_views) != 0:
             raise RuntimeError(
                 "fresh-start alignment requires an unused CSA driver")
         self.next_frozen_probe_iter = self._next_frozen_probe_completion(
@@ -4080,18 +2531,11 @@ class AppearanceGrowthDriver:
 
     def _run_frozen_allocation_event(self, iteration, scene, gaussians):
         """Collect W at one theta, then run one ordinary v4/exchange event."""
-        if self.is_probation or self.probe_batch_mode != "frozen":
+        if self.probe_batch_mode != "frozen":
             raise RuntimeError(
-                "frozen allocation event requires a non-probation "
-                "frozen-batch driver")
+                "frozen allocation event requires a frozen-batch driver")
         probe = self.allocator.probe
-        probe_aux = self.allocator.probe_aux
         if float(probe.views) != 0.0 or int(probe.new_views) != 0 \
-                or (
-                    probe_aux is not None
-                    and (
-                        float(probe_aux.views) != 0.0
-                        or int(probe_aux.new_views) != 0)) \
                 or self.window_camera_names \
                 or self.window_snapshot_iter is not None:
             raise RuntimeError(
@@ -4134,55 +2578,20 @@ class AppearanceGrowthDriver:
 
         probe.reset(
             probe.num_points, window_seed=probe.window_seed)
-        if probe_aux is not None:
-            probe_aux.reset(
-                probe_aux.num_points, window_seed=probe_aux.window_seed)
         if self.allocator.selection == "residual":
             self.allocator.residual_score = torch.zeros(
                 int(gaussians.get_xyz.shape[0]), device=gaussians.get_xyz.device)
         self.window_camera_names = set(names)
         self.window_snapshot_iter = int(iteration)
         try:
-            psnr_positions, ssim_positions = (
-                dual_probe_partition(len(cams))
-                if self.allocator.probe_stat == "dual_cross"
-                else ((), ()))
-            psnr_position_set = set(psnr_positions)
-            ssim_position_set = set(ssim_positions)
-            psnr_names = []
-            ssim_names = []
-            for position, (camera, gt) in enumerate(zip(cams, gts)):
-                split_objective = None
-                probe_objective = None
-                if self.allocator.probe_stat == "dual_cross":
-                    if position in psnr_position_set:
-                        split_objective = "log_mse"
-                        probe_objective = "psnr"
-                        psnr_names.append(names[position])
-                    elif position in ssim_position_set:
-                        split_objective = "dssim"
-                        probe_objective = "ssim"
-                        ssim_names.append(names[position])
-                    else:
-                        raise RuntimeError(
-                            "dual-cross W partition does not cover a view")
-                if split_objective is None:
-                    buf, visibility = self._probe_one_view(
-                        gaussians, camera, gt)
-                else:
-                    buf, visibility = self._probe_one_view(
-                        gaussians, camera, gt,
-                        objective=split_objective)
-                self.allocator.accumulate_probe(
-                    buf, visibility, objective=probe_objective)
+            for camera, gt in zip(cams, gts):
+                buf, visibility = self._probe_one_view(
+                    gaussians, camera, gt)
+                self.allocator.accumulate_probe(buf, visibility)
                 self.frozen_probe_render_count += 1
                 if self.allocator.selection == "residual":
                     self._accumulate_residual_score(gaussians, camera, gt)
-            accumulated_views = (
-                int(probe.new_views)
-                + (
-                    int(probe_aux.new_views)
-                    if probe_aux is not None else 0))
+            accumulated_views = int(probe.new_views)
             if accumulated_views != int(self.allocator.window_views) \
                     or not self.allocator.window_ready():
                 raise RuntimeError(
@@ -4216,8 +2625,6 @@ class AppearanceGrowthDriver:
             summary.update({
                 **self._frozen_probe_trace(),
                 "probe_camera_names": names,
-                "probe_psnr_camera_names": psnr_names,
-                "probe_ssim_camera_names": ssim_names,
                 "gate_camera_names": event_names,
                 "probe_seconds": probe_seconds,
                 "event_seconds": time.perf_counter() - event_t0,
@@ -4228,13 +2635,7 @@ class AppearanceGrowthDriver:
             self._update_patience(summary)
             return summary
         except Exception:
-            if float(probe.views) != 0.0 \
-                    or int(probe.new_views) != 0 \
-                    or (
-                        probe_aux is not None
-                        and (
-                            float(probe_aux.views) != 0.0
-                            or int(probe_aux.new_views) != 0)):
+            if float(probe.views) != 0.0 or int(probe.new_views) != 0:
                 self._discard_frozen_probe_window()
             raise
         finally:
@@ -4244,25 +2645,6 @@ class AppearanceGrowthDriver:
     def on_iteration(self, iteration, scene, gaussians):
         if self.growth_rule == "learned_mask":
             self._learned_mask_iteration(iteration, gaussians)
-            return
-        if self.is_probation:
-            if self.probation_active:
-                if int(iteration) >= int(self.allocator.trial["deadline"]):
-                    self._finish_probation(iteration, gaussians)
-                return
-            if self.stopped or int(iteration) >= self.growth_end_iter \
-                    or int(iteration) < self.start_iter:
-                return
-            # O(1) on ordinary iterations. Once the amortized legacy cadence is
-            # due, use FastGS's known schedule as a cheap filter and inspect the
-            # actual gradients only on a boundary that should have cleared them.
-            if not self._frozen_probe_retry_due(iteration):
-                return
-            if not self._optimizer_clear_boundary(gaussians, iteration):
-                return
-            if not self._probation_start_safe(iteration):
-                return
-            self._run_frozen_probe_batch(iteration, scene, gaussians)
             return
 
         if self.stopped or int(iteration) >= self.growth_end_iter \
@@ -4315,18 +2697,10 @@ class AppearanceGrowthDriver:
         the parent's counterfactual render gradient stale.
         """
         allocator = self.allocator
-        if allocator.probation_active:
-            raise RuntimeError(
-                "Gaussian topology changed during an active VSSG probation; "
-                "trial scheduling must not cross densification/prune boundaries")
         old_count = int(allocator.last_promo_iter.shape[0])
         if int(allocator.probe.num_points) != old_count:
             raise RuntimeError(
                 "CSA cooldown and probe state disagree before topology remap")
-        if allocator.probe_aux is not None \
-                and int(allocator.probe_aux.num_points) != old_count:
-            raise RuntimeError(
-                "CSA auxiliary probe disagrees before topology remap")
         new_count = int(gaussians.get_xyz.shape[0])
         owners = torch.as_tensor(
             owner_index, dtype=torch.long,
@@ -4351,23 +2725,17 @@ class AppearanceGrowthDriver:
         # with it never returns a view, so these gathers already own their
         # storage.
         allocator.last_promo_iter = allocator.last_promo_iter[owners]
-        if allocator.mode == "probation":
-            allocator.next_eligible_iter = allocator.next_eligible_iter[owners]
-            allocator.last_trial_iter = allocator.last_trial_iter[owners]
         allocator.version += 1
         # V4 is explicitly unconstrained.  Its budget object is retained only
         # as a diagnostic denominator, so keep a fractional diagnostic aligned
         # with the current topology instead of the tiny pre-densification
         # scaffold on which the driver happened to be constructed.
-        if allocator.mode in ("v4", "probation") \
+        if allocator.mode == "v4" \
                 and allocator.budget_scalars <= 0:
             allocator.budget = CoefficientBudget.from_fraction(
                 new_count, allocator.max_band, allocator.budget_fraction)
         allocator.probe.reset(
             new_count, window_seed=allocator.version)
-        if allocator.probe_aux is not None:
-            allocator.probe_aux.reset(
-                new_count, window_seed=allocator.version)
         # Camera identities describe the just-discarded probe aggregate.  They
         # are row-independent but belong to the same logical W window, so a
         # topology reset must clear both or a checkpoint can contain
