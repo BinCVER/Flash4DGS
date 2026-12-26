@@ -8,7 +8,7 @@ from setuptools import setup
 from torch.utils.cpp_extension import BuildExtension, CUDAExtension
 
 here = Path(__file__).resolve().parent
-core = here / "instantgs"
+core = here / "csrc"
 files = [path.relative_to(here).as_posix() for path in sorted(core.rglob("*"))]
 host_flags = ["-O3", "-ffp-contract=off", "-D__CUDA_NO_HALF_OPERATORS__", "-D__CUDA_NO_HALF_CONVERSIONS__",
               "-D__CUDA_NO_HALF2_OPERATORS__", "-D__CUDA_NO_BFLOAT16_CONVERSIONS__"]

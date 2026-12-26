@@ -1,4 +1,4 @@
-"""Thin renderer facade over external/batch-rast for 4D Gaussian drawing and inference."""
+"""Thin renderer facade over rasterizer/ for 4D Gaussian drawing and inference."""
 
 import os
 import sys
@@ -6,15 +6,12 @@ import sysconfig
 
 import torch
 
-_BATCH_RAST_DIR = os.path.join(
-    os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-    "external",
-    "batch-rast",
-)
-if _BATCH_RAST_DIR not in sys.path:
-    sys.path.insert(0, _BATCH_RAST_DIR)
+_RASTERIZER_DIR = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "rasterizer")
+if _RASTERIZER_DIR not in sys.path:
+    sys.path.insert(0, _RASTERIZER_DIR)
 
-BUILD_RASTERIZER_CMD = "cd external/batch-rast && python setup.py build_ext --inplace"
+BUILD_RASTERIZER_CMD = "cd rasterizer && python setup.py build_ext --inplace"
 
 _IMPORT_ERROR = None
 try:
@@ -41,7 +38,7 @@ _RASTERIZER_READY = False
 
 
 def _built_kernel_binaries():
-    pkg_dir = os.path.join(_BATCH_RAST_DIR, "diff_gaussian_rasterization_batch")
+    pkg_dir = os.path.join(_RASTERIZER_DIR, "diff_gaussian_rasterization_batch")
     if not os.path.isdir(pkg_dir):
         return []
     return sorted(

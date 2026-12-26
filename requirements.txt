@@ -12,7 +12,7 @@ opencv-python
 scikit-image
 pycolmap  # only needed by scripts/n3v_colmap_init.py and scripts/prep_meetroom_undistort.py
 
-# Build dependency for: cd external/batch-rast && python setup.py build_ext --inplace
+# Build dependency for: cd rasterizer && python setup.py build_ext --inplace
 setuptools
 
-# Required for training (imported by external/batch-rast/batch_step.py); install fused-ssim from its own repository (see README).
+# Required for training (imported by rasterizer/batch_step.py); install fused-ssim from its own repository (see README).

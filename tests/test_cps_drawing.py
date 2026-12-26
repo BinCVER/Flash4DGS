@@ -85,7 +85,7 @@ def main():
     if not torch.cuda.is_available():
         raise SystemExit("test_cps_drawing requires CUDA")
     if not FLASH4DGS_RASTERIZER_AVAILABLE:
-        raise SystemExit("test_cps_drawing requires the built batch-rast rasterizer")
+        raise SystemExit("test_cps_drawing requires the built rasterizer")
 
     pipe = SimpleNamespace()
     bg = torch.tensor([0.2, 0.45, 0.7], dtype=torch.float32, device="cuda")

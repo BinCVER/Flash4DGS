@@ -39,7 +39,7 @@
 
 **Flash4DGS** learns per-Gaussian angular–temporal appearance capacity for explicit 4D Gaussian Splatting by requiring every proposed 4D spherical-harmonic (4DSH) band addition to pass joint rendering verification before activation. Starting from DC base color only, **zero-point band probing** measures each candidate band's transmittance-weighted loss gradient without altering the current render; **multi-view gradient agreement** filters candidates and scales bounded steps; and **rendering-verified band activation** tests fixed joint updates across two disjoint observation sets excluded from proposal construction. Paired with **Compact Prefix Storage (CPS)** and our fused CUDA 4D inference rasterizer, Flash4DGS skips **93.6%** of non-DC 4DSH rows on Neural 3D Video—improving PSNR while rendering at **1,841 FPS** in **71 MB** after **6.4 minutes** of training on one RTX 4090.
 
-**The code on this branch is faster than the code of the paper.** On the six Neural 3D Video scenes it trains in **83 s** instead of 365 s and renders at **3,266 FPS** instead of 1,902 FPS, with the same quality on the same machine ([results](#this-edition-n3dv), [differences](#differences-from-release-v10)). The code of the paper stays available as release [`v1.0`](https://github.com/BinCVER/Flash4DGS/tree/v1.0).
+**The code on this branch is faster than the code of the paper.** On the six Neural 3D Video scenes it trains in **83 s** instead of 365 s and renders at **3,266 FPS** instead of 1,902 FPS, with the same quality on the same machine ([results](#this-edition-n3dv), [differences](#differences-from-release-v10)). The code of the paper stays available on the branch [`v1`](https://github.com/BinCVER/Flash4DGS/tree/v1).
 
 ---
 
@@ -112,8 +112,8 @@ All 16 release v1.0 checkpoints across Neural 3D Video, MeetRoom, Technicolor, a
 | `train.py`, `render.py`, `metrics.py` | 4D training entry point, held-out view renderer, and offline SSIM / PSNR / VGG16-LPIPS evaluator |
 | `render_backend.py` | Loads `backend_config.json`, resolves the rendering backend and tile multiplier, and restores saved prefix band levels |
 | `training/` | Training-loop controllers: option resolution (`options.py`), densification and pruning (`densify.py`), appearance growth (`growth.py`), opacity schedule (`opacity.py`), rig guard (`rig.py`), camera tone (`tone.py`), run records (`records.py`), checkpoint resume (`resume.py`), and VRAM watchdog (`vram.py`) |
-| `external/batch-rast/` | Multi-view 4D CUDA batch rasterizer (`diff_gaussian_rasterization_batch`), single-view/frozen wrapper (`batch_render.py`), multi-view training step (`batch_step.py`), and kernel tests |
-| `gaussian_renderer/` | Python rendering and frozen-inference facade over `external/batch-rast/` |
+| `rasterizer/` | Our multi-view 4D CUDA rasterizer (`diff_gaussian_rasterization_batch`, sources in `csrc/`), single-view/frozen wrapper (`batch_render.py`), multi-view training step (`batch_step.py`), and kernel tests |
+| `gaussian_renderer/` | Python rendering and frozen-inference facade over `rasterizer/` |
 | `scene/` | Dynamic scene and camera loaders (`__init__.py`, `cameras.py`, `dataset_readers.py`, `gt_upload.py`), 4D Gaussian model (`gaussian_model.py`, `sh_storage.py`, `sh_packed.py`, `packed_state.py`, `rig_guard.py`), verification-gated growth (`appearance_allocator.py`, `band_probe.py`, `band_agreement.py`), and per-camera tone calibration (`camera_tone.py`) |
 | `arguments/` | CLI option groups (`__init__.py`) and Flash4DGS options and paper aliases (`own_options.py`: `--verified_growth`, `--max_band`, `--probe_views`, `--check_views`, `--audit_views`, `--proposal_radius`, `--tau_rel`) |
 | `utils/` | 4DSH prefix bands (`fourdsh.py`), exact 3-NN initialization (`knn.py`), binary/ASCII PLY I/O (`ply_io.py`), memory-mapped frame cache (`frame_cache.py`), live HTTP viewer bridge (`live_viewer.py`), resume/schedule helpers (`training_resume.py`), and math/loss/SH/camera utilities |
@@ -125,7 +125,7 @@ All 16 release v1.0 checkpoints across Neural 3D Video, MeetRoom, Technicolor, a
 
 ## Setup
 
-Tested on Linux (WSL2) with Python 3.12, PyTorch 2.11 (CUDA 12.8), and an NVIDIA RTX 4090 (24 GB). No `diff-gaussian-rasterization`, `simple-knn`, or git submodule is required. The CUDA batch rasterizer (`diff_gaussian_rasterization_batch`, under `external/batch-rast/`) requires `nvcc` from CUDA 12.3 to 12.9 and a GPU of compute capability 8.0 (Ampere) or newer.
+Tested on Linux (WSL2) with Python 3.12, PyTorch 2.11 (CUDA 12.8), and an NVIDIA RTX 4090 (24 GB). No `diff-gaussian-rasterization`, `simple-knn`, or git submodule is required. The CUDA batch rasterizer (`diff_gaussian_rasterization_batch`, under `rasterizer/`) requires `nvcc` from CUDA 12.3 to 12.9 and a GPU of compute capability 8.0 (Ampere) or newer.
 
 ```bash
 python -m venv .venv && source .venv/bin/activate      # or a conda env
@@ -135,11 +135,11 @@ pip install -r requirements.txt
 export TORCH_CUDA_ARCH_LIST="8.9"                       # optional if a CC >= 8.0 GPU is visible; required otherwise
 pip install --no-build-isolation git+https://github.com/rahul-goel/fused-ssim.git@1272e21a282342e89537159e4bad508b19b34157
 
-# Build the 4D batch rasterizer in place (see external/batch-rast/README.md for details)
-cd external/batch-rast && python setup.py build_ext --inplace && cd ../..
+# Build the 4D batch rasterizer in place (see rasterizer/README.md for details)
+cd rasterizer && python setup.py build_ext --inplace && cd ..
 ```
 
-`fused-ssim` is imported by `external/batch-rast/batch_step.py` and is required for `train.py` and `external/batch-rast/test_kernel.py`. If `TORCH_CUDA_ARCH_LIST` is unset, `external/batch-rast/setup.py` detects visible GPUs and exits when none are visible or when compute capability is below 8.0.
+`fused-ssim` is imported by `rasterizer/batch_step.py` and is required for `train.py` and `rasterizer/test_kernel.py`. If `TORCH_CUDA_ARCH_LIST` is unset, `rasterizer/setup.py` detects visible GPUs and exits when none are visible or when compute capability is below 8.0.
 
 ### Quick Smoke Check (No External Dataset Needed)
 
@@ -220,7 +220,7 @@ python scripts/benchmark_fps.py <model_dir> --iteration 7000 --cps 1 --frozen 1
 
 ## Backbone & Porting Guide
 
-This edition supports only the explicit 4D Gaussian backbone (`--dynamic --backbone flash4dgs`, with `fastgs` accepted as an alias): 4D rotor covariance with temporal support, 5-band 4DSH prefix `[A1, A2, A3, T1, T2] = (3, 5, 7, 16, 16)`, Compact Prefix Storage (CPS), and `external/batch-rast/`. The static `--backbone 3dgs` mode and the ports to SC-GS and Ex4DGS ([`ports/`](https://github.com/BinCVER/Flash4DGS/tree/v1.0/ports)) are part of release v1.0 only.
+This edition supports only the explicit 4D Gaussian backbone (`--dynamic --backbone flash4dgs`, with `fastgs` accepted as an alias): 4D rotor covariance with temporal support, 5-band 4DSH prefix `[A1, A2, A3, T1, T2] = (3, 5, 7, 16, 16)`, Compact Prefix Storage (CPS), and `rasterizer/`. The static `--backbone 3dgs` mode and the ports to SC-GS and Ex4DGS ([`ports/`](https://github.com/BinCVER/Flash4DGS/tree/v1/ports)) are on the branch `v1` only.
 
 ### Integrating into Your Own Gaussian Backbone
 
@@ -234,7 +234,7 @@ Because verification-gated appearance growth conditions on current geometry and 
 
 ## Regression Tests
 
-All 14 files in `tests/` and all 18 checks in `external/batch-rast/test_kernel.py` (which also needs `fused-ssim`) pass on Linux with the built kernel:
+All 14 files in `tests/` and all 18 checks in `rasterizer/test_kernel.py` (which also needs `fused-ssim`) pass on Linux with the built kernel:
 
 | Test | What it proves | GPU | Kernel | Command |
 |---|---|---:|---:|---|
@@ -252,18 +252,18 @@ All 14 files in `tests/` and all 18 checks in `external/batch-rast/test_kernel.p
 | `tests/test_rig_guard.py` | Closed-form visible paths match brute-force slicing; near/sweep/undrawn pruning keeps optimizers aligned; rig discovery is order-free | Yes | No | `python tests/test_rig_guard.py` |
 | `tests/test_t_step.py` | `--t_step_frames` sets temporal-centre Adam steps on fixed rigs, leaves non-rigs/short clips unchanged, and rejects unsynced times | No | No | `python tests/test_t_step.py` |
 | `tests/test_training_resume_state.py` | Global RNG and remaining camera-stack serialization resume identically, and densification and final-prune schedules match | No | No | `python tests/test_training_resume_state.py` |
-| `external/batch-rast/test_render_contract.py` | CPU contract for `batch_render`, `camera_views`, and `BatchStep` (redraws, scaling, packed/dense, tone, masks, gates) | No | No | `python external/batch-rast/test_render_contract.py` |
-| `external/batch-rast/test_kernel.py` | 18 CUDA checks vs double precision (precision, depth, stats, counts, filters, packed, freeze, memory, faults, `BatchStep`) | Yes (≥8.0) | Yes | `python external/batch-rast/test_kernel.py` |
+| `rasterizer/test_render_contract.py` | CPU contract for `batch_render`, `camera_views`, and `BatchStep` (redraws, scaling, packed/dense, tone, masks, gates) | No | No | `python rasterizer/test_render_contract.py` |
+| `rasterizer/test_kernel.py` | 18 CUDA checks vs double precision (precision, depth, stats, counts, filters, packed, freeze, memory, faults, `BatchStep`) | Yes (≥8.0) | Yes | `python rasterizer/test_kernel.py` |
 
 ---
 
 ## Differences from release v1.0
 
-**What is new.** The files that release v1.0 had taken from the Gaussian-Splatting family under the Inria licence (3DGS, RT-4DGS, FastGS, and the rasterizer derived from them) were rewritten. Training, rendering, and inference use the 4D batch rasterizer in `external/batch-rast/` (blending core adapted from Apache-2.0 InstantGS; 4D projection, colours, counting, and Python wrappers written anew). Nearest-neighbour scale initialization is built in (`utils/knn.py`, exact 3-NN matching `simple-knn`), PLY I/O is built in (`utils/ply_io.py`, binary little-endian and ASCII; big-endian PLY files are refused), LPIPS uses the `lpips` package (v0.1 weights), and training-loop controllers live in `training/`.
+**What is new.** The files that release v1.0 had taken from the Gaussian-Splatting family under the Inria licence (3DGS, RT-4DGS, FastGS, and the rasterizer derived from them) were rewritten. Training, rendering, and inference use the 4D batch rasterizer in `rasterizer/` (our own 4D projection, colours, counting, and Python wrappers around a blending core adapted from InstantGS, Apache-2.0). Nearest-neighbour scale initialization is built in (`utils/knn.py`, exact 3-NN matching `simple-knn`), PLY I/O is built in (`utils/ply_io.py`, binary little-endian and ASCII; big-endian PLY files are refused), LPIPS uses the `lpips` package (v0.1 weights), and training-loop controllers live in `training/`.
 
 **What is left out.** None of the removed features is used by the paper's 4D results, and all launchers in `scripts/` run as before:
 - Static 3D scenes, COLMAP scene loading, `--images`, and `--backbone 3dgs` (`--dynamic` is required).
-- The ports to SC-GS and Ex4DGS (`ports/`); they patch external repositories and stay with release v1.0.
+- The ports to SC-GS and Ex4DGS (`ports/`); they patch other repositories and stay on the branch `v1`.
 - Per-view exposure (`--train_test_exp`, `--exposure_lr_*`; zero-mean `--camera_tone` stays).
 - Depth maps and the depth loss (`--depths`, `--depth_l1_weight_init`, `--depth_l1_weight_final`).
 - `--random_background`, `--convert_SHs_python`, `--python_sh_highdeg`, `--compute_cov3D_python`, `--debug`, `--debug_from`, `--antialiasing`, and `--gt_inject`.
@@ -281,7 +281,7 @@ All 14 files in `tests/` and all 18 checks in `external/batch-rast/test_kernel.p
 
 ## License
 
-This repository stays under the Gaussian-Splatting Research License of release v1.0 (`LICENSE.md`). The rasterizer in `external/batch-rast` contains modified files of [InstantGS](https://github.com/jonggul2/InstantGS), which keep their Apache License 2.0 (`external/batch-rast/LICENSE.InstantGS`; the files are listed in [`external/batch-rast/README.md`](external/batch-rast/README.md#origin-and-licences)).
+This repository stays under the Gaussian-Splatting Research License of release v1.0 (`LICENSE.md`). The rasterizer in `rasterizer/` is ours except for its blending core (tile binning, sorting, blending, and their backward pass), which is adapted from [InstantGS](https://github.com/jonggul2/InstantGS). The adapted files keep their Apache License 2.0 (`rasterizer/LICENSE.InstantGS`; they are listed in [`rasterizer/README.md`](rasterizer/README.md#origin-and-licences)).
 
 We thank the authors of [3D Gaussian Splatting](https://github.com/graphdeco-inria/gaussian-splatting) (Inria / MPII), [4D Gaussian Splatting](https://github.com/fudan-zvg/4d-gaussian-splatting), and [FastGS](https://github.com/fastgs/FastGS), whose methods this work builds on, and of InstantGS.
 

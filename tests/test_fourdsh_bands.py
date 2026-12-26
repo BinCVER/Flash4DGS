@@ -137,8 +137,8 @@ def make_camera(model, time=0.4):
 def test_dense_probe_reaches_temporal_block():
     from gaussian_renderer import FLASH4DGS_RASTERIZER_AVAILABLE
     if not FLASH4DGS_RASTERIZER_AVAILABLE:
-        print("temporal-block CUDA render sub-test skipped (external/batch-rast not built; "
-              "run: cd external/batch-rast && python setup.py build_ext --inplace)")
+        print("temporal-block CUDA render sub-test skipped (rasterizer not built; "
+              "run: cd rasterizer && python setup.py build_ext --inplace)")
         return
     from gaussian_renderer import render
     m = make_model()

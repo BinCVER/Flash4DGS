@@ -1,7 +1,7 @@
 """Numerical and contract tests for the 4D batch Gaussian rasterizer against a double-precision reference.
 
 Run from any directory without PYTHONPATH:
-    python external/batch-rast/test_kernel.py [names of checks]
+    python rasterizer/test_kernel.py [names of checks]
 """
 import ctypes
 import gc
@@ -12,7 +12,7 @@ from types import SimpleNamespace
 from typing import NamedTuple
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
-_ROOT = os.path.dirname(os.path.dirname(_HERE))
+_ROOT = os.path.dirname(_HERE)
 for _path in (_HERE, _ROOT):
     if _path not in sys.path:
         sys.path.insert(0, _path)
@@ -290,7 +290,7 @@ def clamped_rays(model, cameras):
 
 
 def _sh_rest_basis(dirs):
-    """15-term real SH rest basis (l = 1..3) matching instantgs/common/gaussian.cuh."""
+    """15-term real SH rest basis (l = 1..3) matching csrc/common/gaussian.cuh."""
     x, y, z = dirs[:, 0], dirs[:, 1], dirs[:, 2]
     xx, yy, zz = x * x, y * y, z * z
     xy, yz, xz = x * y, y * z, x * z
@@ -357,7 +357,7 @@ def draw_double(
     marked=None,
     override_color=None,
 ):
-    """Double-precision 4D Gaussian renderer matching instantgs/fourd and instantgs/rasterizer."""
+    """Double-precision 4D Gaussian renderer matching csrc/fourd and csrc/rasterizer."""
     double, W, H = torch.float64, camera.image_width, camera.image_height
     xyz, t, scaling, scaling_t, rotation, rotation_r, opacity, dc = parameters
     device = xyz.device

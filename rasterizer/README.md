@@ -36,13 +36,13 @@ Requires Linux, `nvcc` from CUDA 12.3 to 12.9 (tested with CUDA 12.8), `setuptoo
 
 ```bash
 export TORCH_CUDA_ARCH_LIST="8.9"                     # optional if a CC >= 8.0 GPU is visible; required otherwise
-cd external/batch-rast && python setup.py build_ext --inplace && cd ../..
+cd rasterizer && python setup.py build_ext --inplace && cd ..
 
-python external/batch-rast/test_render_contract.py    # CPU only, no built kernel needed
-python external/batch-rast/test_kernel.py             # GPU (CC >= 8.0), built kernel, and fused-ssim
+python rasterizer/test_render_contract.py    # CPU only, no built kernel needed
+python rasterizer/test_kernel.py             # GPU (CC >= 8.0), built kernel, and fused-ssim
 ```
 
-`setup.py` builds the `diff_gaussian_rasterization_batch` package (`diff_gaussian_rasterization_batch._C`) in place; `gaussian_renderer/__init__.py` adds `external/batch-rast/` to `sys.path` automatically.
+`setup.py` builds the `diff_gaussian_rasterization_batch` package (`diff_gaussian_rasterization_batch._C`) in place; `gaussian_renderer/__init__.py` adds `rasterizer/` to `sys.path` automatically.
 
 `test_render_contract.py` checks `batch_render`, `camera_views`, and `BatchStep` on CPU against a small differentiable stand-in. `test_kernel.py` runs 18 CUDA checks (pass check names on the command line to run a subset) against a double-precision reference renderer: multi-view, lens/size, thin-splat, crowd/opaque/deep-tile, lifetime, and large-splat precision; depth ordering and `depth_scale` invariance; densification statistics; blended pixel counts and camera layouts; 2D and 3D Mip filters; render/freeze settings; packed CSR storage; frozen lifecycle; pair-room overflow recovery; memory growth and OOM cleanup; empty scenes; error handling and crowd limits; and `BatchStep`. Neither test requires the kernel of release v1.0.
 
@@ -112,7 +112,7 @@ Kernel faults (gradient overflow or tile-depth limit) are written asynchronously
 
 ## Changes to the InstantGS files
 
-`instantgs/common/` and `instantgs/rasterizer/` retain only the rasterizer training path; InstantGS's optimizer, losses, densification, viewer, and binding are omitted. The remaining files were modified as follows:
+`csrc/common/` and `csrc/rasterizer/` retain only the rasterizer training path; InstantGS's optimizer, losses, densification, viewer, and binding are omitted. The remaining files were modified as follows:
 
 - Projection takes 4D Gaussians sliced at each view's timestamp (`fourd/gaussian4d.cuh`). Camera matrices stay on the GPU so a new camera never stalls the stream. Opacities and their gradients are stored per view. Batch size is capped at 4 views instead of 8.
 - Pairs are emitted per 16×16 walk tile (`WALK_Y = 16`) to match the coverage of the kernel of release v1.0 under `compact_box_mult < 1`, while blending runs on 16×8 tiles. Depth encoding is monotonic (never places a larger depth ahead of a smaller one), and ties within a depth bucket are ranked by exact FP32 depth rather than Gaussian index.
@@ -128,6 +128,6 @@ Kernel faults (gradient overflow or tile-depth limit) are written asynchronously
 
 ## Origin and licences
 
-`LICENSE.InstantGS` (Apache-2.0) covers the adapted files from InstantGS (`https://github.com/jonggul2/InstantGS`, commit `e2a14b9`): all files in `instantgs/common/` and all files in `instantgs/rasterizer/` except `count.cu`.
+`LICENSE.InstantGS` (Apache-2.0) covers the adapted files from InstantGS (`https://github.com/jonggul2/InstantGS`, commit `e2a14b9`): all files in `csrc/common/` and all files in `csrc/rasterizer/` except `count.cu`.
 
 All other files in this folder were written for this project.

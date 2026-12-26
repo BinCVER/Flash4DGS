@@ -54,7 +54,7 @@ CPS layout support; models without levels (Uniform 4DSH) store every row and
 stay dense.
 
 --frozen 1 draws through gaussian_renderer.freeze_flash4dgs_render
-(external/batch-rast/batch_render.freeze): static model inputs (detached
+(rasterizer/batch_render.freeze): static model inputs (detached
 contiguous raw parameters with scaling_modifier applied, active SH rows packed
 into CPS order when given dense storage with levels, background tuple, 3D/2D
 Mip filter settings, and precomputed camera-tone scale) are prepared once
@@ -110,8 +110,8 @@ def pack_for_render(gaussians):
     model has no per-Gaussian prefix levels and therefore stays dense."""
     from gaussian_renderer import FLASH4DGS_CPS_AVAILABLE
     if not FLASH4DGS_CPS_AVAILABLE:
-        sys.exit("[fps] --cps 1 needs external/batch-rast built "
-                 "(run: cd external/batch-rast && python setup.py build_ext --inplace)")
+        sys.exit("[fps] --cps 1 needs the rasterizer built "
+                 "(run: cd rasterizer && python setup.py build_ext --inplace)")
     if gaussians.csa_levels is None or gaussians.csa_units is not None:
         return False
     gaussians.csa_pack_dense_storage()
@@ -124,8 +124,8 @@ def frozen_render_fn(gaussians, pipe, background):
     from gaussian_renderer import (FLASH4DGS_INFERENCE_AVAILABLE,
                                    freeze_flash4dgs_render)
     if not FLASH4DGS_INFERENCE_AVAILABLE:
-        sys.exit("[fps] --frozen 1 needs external/batch-rast built "
-                 "(run: cd external/batch-rast && python setup.py build_ext --inplace)")
+        sys.exit("[fps] --frozen 1 needs the rasterizer built "
+                 "(run: cd rasterizer && python setup.py build_ext --inplace)")
     return freeze_flash4dgs_render(gaussians, pipe, background)
 
 
