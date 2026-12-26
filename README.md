@@ -39,7 +39,7 @@
 
 **Flash4DGS** learns per-Gaussian angular–temporal appearance capacity for explicit 4D Gaussian Splatting by requiring every proposed 4D spherical-harmonic (4DSH) band addition to pass joint rendering verification before activation. Starting from DC base color only, **zero-point band probing** measures each candidate band's transmittance-weighted loss gradient without altering the current render; **multi-view gradient agreement** filters candidates and scales bounded steps; and **rendering-verified band activation** tests fixed joint updates across two disjoint observation sets excluded from proposal construction. Paired with **Compact Prefix Storage (CPS)** and our fused CUDA 4D inference rasterizer, Flash4DGS skips **93.6%** of non-DC 4DSH rows on Neural 3D Video—improving PSNR while rendering at **1,841 FPS** in **71 MB** after **6.4 minutes** of training on one RTX 4090.
 
-**The code on this branch is faster than the code of the paper.** On the six Neural 3D Video scenes it trains in **83 s** instead of 365 s and renders at **3,266 FPS** instead of 1,902 FPS, with the same quality on the same machine ([results](#this-edition-n3dv), [differences](#differences-from-release-v10)). The code of the paper stays available on the branch [`v1`](https://github.com/BinCVER/Flash4DGS/tree/v1).
+**The code on this branch is faster than the code of the paper.** On the six Neural 3D Video scenes it trains in **83 s** instead of 365 s and renders at **3,266 FPS** instead of 1,902 FPS, with the same quality on the same machine ([results](#this-edition-n3dv)). The code of the paper stays available on the branch [`v1`](https://github.com/BinCVER/Flash4DGS/tree/v1).
 
 ---
 
@@ -229,53 +229,6 @@ Because verification-gated appearance growth conditions on current geometry and 
 1. **DC initialization & prefix masking**: Initialize primitives at `level = 0` (DC only) and zero gradients and Adam moments of rows beyond each primitive's active prefix `l_i`.
 2. **Zero-point next-band probe on `W`**: Evaluate the training loss gradient with respect to the zero-initialized candidate band `l_i + 1` across `|W|` observations (`scene/band_probe.py`), leaving the forward render unchanged.
 3. **Disjoint joint-rendering verification on `R` and `V`**: Render the fixed agreement-scaled proposal (`scene/band_agreement.py`) under `torch.no_grad()` on pairwise disjoint `R` and `V` training views, committing `l_i <- l_i + 1` only when both checks decrease loss by at least `tau_rel`.
-
----
-
-## Regression Tests
-
-All 14 files in `tests/` and all 18 checks in `rasterizer/test_kernel.py` (which also needs `fused-ssim`) pass on Linux with the built kernel:
-
-| Test | What it proves | GPU | Kernel | Command |
-|---|---|---:|---:|---|
-| `tests/test_allocator_checkpoint.py` | `capture()`/`restore()` keeps `csa_levels`, re-zeroes corrupted inactive SH rows, and rejects legacy 3D checkpoints | Yes | No | `python tests/test_allocator_checkpoint.py` |
-| `tests/test_allocator_commit_rollback.py` | Dense promotion and rollback zero values, pending gradients, and Adam moments on changed rows without altering others | No | No | `python tests/test_allocator_commit_rollback.py` |
-| `tests/test_band_probe_isolation.py` | Probe passes keep optimizer `.grad` tensors intact (dense/packed), remap across prune/densify, and round-trip `state_dict` | No | No | `python tests/test_band_probe_isolation.py` |
-| `tests/test_camera_tone.py` | Per-camera RGB log-gains stay zero-mean, recover relative camera gains, isolate detached draws, and match labels on load | Yes | No | `python tests/test_camera_tone.py` |
-| `tests/test_cps_drawing.py` | Packed CSR matches dense images bit-for-bit and on gradients; `freeze()` matches `render()` across lifetime and keeps later grads | Yes | Yes | `python tests/test_cps_drawing.py` |
-| `tests/test_data_helpers.py` | Exact 3-NN (`dist_knn3`), binary/ASCII PLY I/O, degree 0–4 SH, RGBA compositing, off-centre camera projection, and CLI help | No | No | `python tests/test_data_helpers.py` |
-| `tests/test_fourdsh_bands.py` | 4DSH band-chain arithmetic, active angular/temporal degree split, and dense next-band probe gradient on `T1` (zero on `T2`) | Yes | Yes (probe) | `python tests/test_fourdsh_bands.py` |
-| `tests/test_frame_cache.py` | Memory-mapped uint8 frame cache matches live decoding pixel-for-pixel, stays read-only/unaliased, and serves shuffled orders | No | No | `python tests/test_frame_cache.py` |
-| `tests/test_num_frames.py` | `--num_frames` filters train/test views before normalization so kept timestamps span `[0, 1]` uniformly without altering full runs | No | No | `python tests/test_num_frames.py` |
-| `tests/test_optimizer_surgery.py` | `_append_gaussians` and `_prune_optimizer_params` keep values, pending gradients, and Adam moments aligned across topology edits | Yes | No | `python tests/test_optimizer_surgery.py` |
-| `tests/test_principal_point.py` | Off-centre `getProjectionMatrix` matches pinhole `K [R \| t]` projection in pixel coordinates | No | No | `python tests/test_principal_point.py` |
-| `tests/test_rig_guard.py` | Closed-form visible paths match brute-force slicing; near/sweep/undrawn pruning keeps optimizers aligned; rig discovery is order-free | Yes | No | `python tests/test_rig_guard.py` |
-| `tests/test_t_step.py` | `--t_step_frames` sets temporal-centre Adam steps on fixed rigs, leaves non-rigs/short clips unchanged, and rejects unsynced times | No | No | `python tests/test_t_step.py` |
-| `tests/test_training_resume_state.py` | Global RNG and remaining camera-stack serialization resume identically, and densification and final-prune schedules match | No | No | `python tests/test_training_resume_state.py` |
-| `rasterizer/test_render_contract.py` | CPU contract for `batch_render`, `camera_views`, and `BatchStep` (redraws, scaling, packed/dense, tone, masks, gates) | No | No | `python rasterizer/test_render_contract.py` |
-| `rasterizer/test_kernel.py` | 18 CUDA checks vs double precision (precision, depth, stats, counts, filters, packed, freeze, memory, faults, `BatchStep`) | Yes (≥8.0) | Yes | `python rasterizer/test_kernel.py` |
-
----
-
-## Differences from release v1.0
-
-**What is new.** The files that release v1.0 had taken from the Gaussian-Splatting family under the Inria licence (3DGS, RT-4DGS, FastGS, and the rasterizer derived from them) were rewritten. Training, rendering, and inference use the 4D batch rasterizer in `rasterizer/` (our own 4D projection, colours, counting, and Python wrappers around a blending core adapted from InstantGS, Apache-2.0). Nearest-neighbour scale initialization is built in (`utils/knn.py`, exact 3-NN matching `simple-knn`), PLY I/O is built in (`utils/ply_io.py`, binary little-endian and ASCII; big-endian PLY files are refused), LPIPS uses the `lpips` package (v0.1 weights), and training-loop controllers live in `training/`.
-
-**What is left out.** None of the removed features is used by the paper's 4D results, and all launchers in `scripts/` run as before:
-- Static 3D scenes, COLMAP scene loading, `--images`, and `--backbone 3dgs` (`--dynamic` is required).
-- The ports to SC-GS and Ex4DGS (`ports/`); they patch other repositories and stay on the branch `v1`.
-- Per-view exposure (`--train_test_exp`, `--exposure_lr_*`; zero-mean `--camera_tone` stays).
-- Depth maps and the depth loss (`--depths`, `--depth_l1_weight_init`, `--depth_l1_weight_final`).
-- `--random_background`, `--convert_SHs_python`, `--python_sh_highdeg`, `--compute_cov3D_python`, `--debug`, `--debug_from`, `--antialiasing`, and `--gt_inject`.
-- The sparse Adam optimizer (`--optimizer_type` accepts only `default`).
-- The allocator mode `--csa_allocator probation`.
-- The socket viewer (`--ip`, `--port`; the browser live viewer `--live_port` stays).
-- `--sh_degree` other than 3 (the 4DSH rows are defined for angular degree 3), and `--feature_lr` (never read by 4D runs; use `--lowfeature_lr` and `--highfeature_lr`).
-- `lpipsPyTorch/`, `diff-gaussian-rasterization`, `simple-knn`, `plyfile`, and the `flash4dgs-rasterizer` submodule.
-
-**What is corrected.** `render.py`, `scripts/benchmark_fps.py`, and `scripts/report_active_capacity.py` now draw a model with the Mip filters it was trained with (`--mip_kernel_size`, `--mip_filter_3d`); release v1.0 ignored them outside training. `scripts/benchmark_fps.py` brings an idle GPU up to its full clock before each timed pass; release v1.0 also timed the slow frames before that, which lowered the result of a single N3DV model by up to 30% in our tests. A run that the memory watchdog stops also saves its per-Gaussian levels and camera tone. A command that is refused no longer overwrites `cfg_args` of an existing model folder.
-
-**Compatibility and agreement.** Existing release v1.0 model folders (`point_cloud.ply`, `prefix_levels.npy` / `csa_levels.npy`, `cps_model.npz` / `packed_model.npz`, `backend_config.json`), `cfg_args`, and 4D training checkpoints (`chkpnt*.pth`) can still be read. Runs of both editions agree in quality within run-to-run variance, but are not bit-for-bit identical.
 
 ---
 
