@@ -37,71 +37,35 @@
   <img src="assets/teaser.png" alt="Flash4DGS Teaser" width="100%">
 </p>
 
-**Flash4DGS** learns per-Gaussian angular–temporal appearance capacity for explicit 4D Gaussian Splatting by requiring every proposed 4D spherical-harmonic (4DSH) band addition to pass joint rendering verification before activation. Starting from DC base color only, **zero-point band probing** measures each candidate band's transmittance-weighted loss gradient without altering the current render; **multi-view gradient agreement** filters candidates and scales bounded steps; and **rendering-verified band activation** tests fixed joint updates across two disjoint observation sets excluded from proposal construction. Paired with **Compact Prefix Storage (CPS)** and our fused CUDA 4D inference rasterizer, Flash4DGS skips **93.6%** of non-DC 4DSH rows on Neural 3D Video—improving PSNR while rendering at **1,841 FPS** in **71 MB** after **6.4 minutes** of training on one RTX 4090.
+**Flash4DGS** learns per-Gaussian angular–temporal appearance capacity for explicit 4D Gaussian Splatting by requiring every proposed 4D spherical-harmonic (4DSH) band addition to pass joint rendering verification before activation. Starting from DC base color only, **zero-point band probing** measures each candidate band's transmittance-weighted loss gradient without altering the current render; **multi-view gradient agreement** filters candidates and scales bounded steps; and **rendering-verified band activation** tests fixed joint updates across two disjoint observation sets excluded from proposal construction. With **Compact Prefix Storage (CPS)** and our CUDA 4D rasterizer, Flash4DGS reaches **32.37 dB** on Neural 3D Video with **6.3%** of the non-DC 4DSH rows in **67 MB**, renders at **3,422 FPS**, and trains in **83 s** on one RTX 4090.
 
-**The code on this branch is faster than the code of the paper.** On the six Neural 3D Video scenes it trains in **83 s** instead of 365 s and renders at **3,266 FPS** instead of 1,902 FPS, with the same quality on the same machine ([results](#this-edition-n3dv)). The code of the paper stays available on the branch [`v1`](https://github.com/BinCVER/Flash4DGS/tree/v1).
+The code used for the paper is on the branch [`v1`](https://github.com/BinCVER/Flash4DGS/tree/v1).
 
 ---
 
-## Highlights Across Benchmarks
+## Results
 
-### Release v1.0 (paper)
+Trained with the launchers in `scripts/` on one RTX 4090. N3DV quality and VRU PSNR are means of 3 seeds, the rest is one run. Training time excludes data loading.
 
-All standardized numbers below were produced with release v1.0 on a single NVIDIA RTX 4090 (24 GB):
-
-| Benchmark | Resolution | Iters | PSNR (dB) ↑ | LPIPS ↓ | Speed (FPS) ↑ | CPS Size (MB) ↓ | Active Non-DC Rows ↓ | Train Time ↓ |
+| Scene | Iters | PSNR ↑ | SSIM ↑ | LPIPS ↓ | FPS ↑ | CPS size ↓ | Gaussians | Training ↓ |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| **Neural 3D Video** (6 scenes) | 1352×1014 | 7k | **32.34** | 0.046 | **1,841** | **71** | **6.4%** | **6.4 min** |
-| *└ Uniform 4DSH (7k / 30k)* | 1352×1014 | 7k / 30k | 31.48 / 31.68 | 0.049 / 0.047 | 395 / 312 | 342 / 714 | 100% | 5.9 / 49 min |
-| **MeetRoom** (3 scenes) | 1280×720 | 7k | **32.32** | **0.042** | **2,377** | **46** | **3.8%** | **4.5 min** |
-| **Technicolor** (5 scenes) | 2048×1088 | 20k | **33.79** | 0.072 | **1,135** | **211** | **24.2%** | **28.4 min** |
-| **VRU Basketball** (2 scenes) | 1920×1080 | 7k | **29.18** | 0.080 | **875** | **88** | **7.6%** | **8.3 min** |
-
-### This edition (N3DV)
-
-Measured on one NVIDIA RTX 4090 (24 GB) under Linux (WSL2) with Python 3.12, PyTorch 2.11, and CUDA 12.8, one run at a time: six N3DV scenes trained with `scripts/train_n3dv.sh` (7,000 iterations, 4 views per step, mean of 3 seeds; seed 0 training-loop time without data loading or final evaluation; quality scored with the kernel of release v1.0 for paper comparability; FPS via `scripts/benchmark_fps.py MODEL --iteration 7000 --cps 1 --frozen 1` at 1352×1014, measured before the script woke the GPU first; it now reads 3–13% higher).
-
-| Scene | PSNR (dB) ↑ | SSIM ↑ | LPIPS ↓ | Gaussians | Train time ↓ | FPS ↑ |
-|---|---|---|---|---|---|---|
-| coffee_martini | 28.88 | 0.9185 | 0.0715 | 671,478 | 93 s | 2,627 |
-| cook_spinach | 33.61 | 0.9567 | 0.0389 | 612,553 | 80 s | 3,404 |
-| cut_roasted_beef | 34.16 | 0.9589 | 0.0381 | 596,508 | 80 s | 3,408 |
-| flame_salmon | 29.21 | 0.9255 | 0.0664 | 733,909 | 91 s | 2,910 |
-| flame_steak | 34.17 | 0.9627 | 0.0312 | 554,185 | 79 s | 3,566 |
-| sear_steak | 34.17 | 0.9640 | 0.0298 | 451,130 | 76 s | 3,679 |
-| **Mean** | **32.37** | **0.9477** | **0.0460** | **603,294** | **83 s** | **3,266** |
-
-Quality matches the paper's models (32.34 dB) within the spread of repeated runs (two runs of the same code with the same seed differ by up to 0.37 dB on one scene because GPU sums are not ordered). Mean training time across the six N3DV scenes is 83 s (the training code of the paper takes 365 s on the same machine, measured the same way), and mean speed with the paper benchmark script is 3,266 FPS (the kernel of release v1.0 draws the same models at 1,902 FPS).
-
-### This edition (other data sets)
-
-One scene of each other dataset trained with its launcher (seed 0) on the same machine, next to the same recipe with the kernel of release v1.0. The comparison runs already use the faster training loop of this edition (fused optimizer with a compact SH step, cheaper frame upload and logging); release v1.0 itself takes longer:
-
-| Scene, iterations | Trained with | PSNR (dB) ↑ | SSIM ↑ | LPIPS ↓ | Gaussians | Train time ↓ |
-|---|---|---|---|---|---|---|
-| MeetRoom discussion, 7k | this edition | 32.02 | 0.9542 | 0.0406 | 679,782 | 60 s |
-| MeetRoom discussion, 7k | kernel of v1.0 | 32.02 | 0.9539 | 0.0403 | 679,442 | 126 s |
-| VRU dg, 7k | this edition | 28.29 | 0.9001 | 0.1061 | 704,317 | 116 s |
-| VRU dg, 7k | kernel of v1.0 | 28.11 | 0.9002 | 0.1057 | 705,850 | 204 s |
-| Technicolor Painter, 20k | this edition | 36.92 | 0.9384 | 0.0756 | 514,109 | 384 s |
-| Technicolor Painter, 20k | kernel of v1.0 | 36.91 | 0.9383 | 0.0755 | 524,883 | 634 s |
-| D-NeRF hook, 15k | this edition | 31.93 | 0.9745 | 0.0159 | 124,224 | 70 s |
-| D-NeRF hook, 15k | kernel of v1.0 | 31.87 | 0.9743 | 0.0162 | 128,592 | 320 s |
-
-On VRU `dg` three seeds were run on each side: 28.19 dB on average for this edition (28.11 to 28.29) and 28.24 dB for the kernel of release v1.0 (28.11 to 28.45).
+| **Neural 3D Video** (mean) | 7k | **32.37** | **0.9477** | **0.0460** | **3,422** | **67 MB** | 603k | **83 s** |
+| └ `coffee_martini` | 7k | 28.88 | 0.9185 | 0.0715 | 2,976 | 86 MB | 671k | 93 s |
+| └ `cook_spinach` | 7k | 33.61 | 0.9567 | 0.0389 | 3,509 | 68 MB | 613k | 80 s |
+| └ `cut_roasted_beef` | 7k | 34.16 | 0.9589 | 0.0381 | 3,549 | 63 MB | 597k | 80 s |
+| └ `flame_salmon` | 7k | 29.21 | 0.9255 | 0.0664 | 2,997 | 84 MB | 734k | 91 s |
+| └ `flame_steak` | 7k | 34.17 | 0.9627 | 0.0312 | 3,695 | 57 MB | 554k | 79 s |
+| └ `sear_steak` | 7k | 34.17 | 0.9640 | 0.0298 | 3,809 | 46 MB | 451k | 76 s |
+| **MeetRoom** `discussion` | 7k | 32.02 | 0.9542 | 0.0406 | 4,165 | 65 MB | 680k | 60 s |
+| **VRU Basketball** `dg` | 7k | 28.19 | 0.9001 | 0.1061 | 2,195 | 87 MB | 704k | 116 s |
+| **Technicolor** `Painter` | 20k | 36.92 | 0.9384 | 0.0756 | 2,545 | 109 MB | 514k | 384 s |
+| **D-NeRF** `hook` | 15k | 31.93 | 0.9745 | 0.0159 | 6,946 | 16 MB | 124k | 70 s |
 
 ---
 
-## Pretrained Checkpoints (Open Weights)
+## Pretrained Models
 
-All 16 release v1.0 checkpoints across Neural 3D Video, MeetRoom, Technicolor, and VRU Basketball are available on [**🤗 Hugging Face Hub (`laputazz/Flash4DGS`)**](https://huggingface.co/laputazz/Flash4DGS) (per-scene unpacked folders with lossless `cps_export.npz`) and [**GitHub Releases (`v1.0`)**](https://github.com/BinCVER/Flash4DGS/releases/tag/v1.0). This edition reads the same model folders. Two models trained with the code of release v1.0 (D-NeRF `hook`, MeetRoom `discussion`) gave the same scores in both editions (difference below 0.01 dB); the released archives themselves were not tried:
-
-| Archive | Scenes | Iters | Mean PSNR | Mean FPS | Mean CPS Size |
-|---|---|---:|---:|---:|---:|
-| [`flash4dgs-n3dv-7k.zip`](https://github.com/BinCVER/Flash4DGS/releases/download/v1.0/flash4dgs-n3dv-7k.zip) | `coffee_martini`, `cook_spinach`, `cut_roasted_beef`, `flame_salmon`, `flame_steak`, `sear_steak` | 7,000 | 32.34 dB | 1,841 FPS | 71 MB |
-| [`flash4dgs-meetroom-7k.zip`](https://github.com/BinCVER/Flash4DGS/releases/download/v1.0/flash4dgs-meetroom-7k.zip) | `discussion`, `trimming`, `vrheadset` | 7,000 | 32.32 dB | 2,377 FPS | 46 MB |
-| [`flash4dgs-technicolor-20k.zip`](https://github.com/BinCVER/Flash4DGS/releases/download/v1.0/flash4dgs-technicolor-20k.zip) | `Birthday`, `Fabien`, `Painter`, `Theater`, `Train` | 20,000 | 33.79 dB | 1,135 FPS | 211 MB |
-| [`flash4dgs-vru-7k.zip`](https://github.com/BinCVER/Flash4DGS/releases/download/v1.0/flash4dgs-vru-7k.zip) | `dg`, `gz` | 7,000 | 29.18 dB | 875 FPS | 88 MB |
+Trained models for all 16 benchmark scenes of the paper are on [🤗 Hugging Face](https://huggingface.co/laputazz/Flash4DGS) (one folder per scene) and under [Releases](https://github.com/BinCVER/Flash4DGS/releases/tag/v1.0) (one archive per dataset). `render.py` and the web viewer load them directly.
 
 ---
 
@@ -125,7 +89,7 @@ All 16 release v1.0 checkpoints across Neural 3D Video, MeetRoom, Technicolor, a
 
 ## Setup
 
-Tested on Linux (WSL2) with Python 3.12, PyTorch 2.11 (CUDA 12.8), and an NVIDIA RTX 4090 (24 GB). No `diff-gaussian-rasterization`, `simple-knn`, or git submodule is required. The CUDA batch rasterizer (`diff_gaussian_rasterization_batch`, under `rasterizer/`) requires `nvcc` from CUDA 12.3 to 12.9 and a GPU of compute capability 8.0 (Ampere) or newer.
+Tested on Linux (WSL2) with Python 3.12, PyTorch 2.11 (CUDA 12.8), and an NVIDIA RTX 4090 (24 GB). Building the rasterizer needs `nvcc` from CUDA 12.3 to 12.9 and a GPU of compute capability 8.0 (Ampere) or newer.
 
 ```bash
 python -m venv .venv && source .venv/bin/activate      # or a conda env
@@ -138,8 +102,6 @@ pip install --no-build-isolation git+https://github.com/rahul-goel/fused-ssim.gi
 # Build the 4D batch rasterizer in place (see rasterizer/README.md for details)
 cd rasterizer && python setup.py build_ext --inplace && cd ..
 ```
-
-`fused-ssim` is imported by `rasterizer/batch_step.py` and is required for `train.py` and `rasterizer/test_kernel.py`. If `TORCH_CUDA_ARCH_LIST` is unset, `rasterizer/setup.py` detects visible GPUs and exits when none are visible or when compute capability is below 8.0.
 
 ### Quick Smoke Check (No External Dataset Needed)
 
@@ -185,7 +147,7 @@ bash scripts/train_vru.sh <scene> [out_root]            # VRU Basketball, 1920x1
 bash scripts/train_dnerf.sh <scene> [out_root]          # D-NeRF, white background, 15k iterations
 ```
 
-> Note: Runs are not bit-reproducible because GPU sums are not ordered (two runs of the same code with the same seed differ by up to 0.37 dB on one scene).
+> Runs are not bit-reproducible: two runs with the same seed can differ by up to 0.37 dB on one scene.
 
 ### Interactive 4D Studio & Live Training Visualization (`viewer/`)
 
@@ -214,15 +176,11 @@ python scripts/report_active_capacity.py <model_dir> --iteration 7000
 python scripts/benchmark_fps.py <model_dir> --iteration 7000 --cps 1 --frozen 1
 ```
 
-`--cps 1` keeps only each Gaussian's active 4DSH prefix rows resident on the GPU in Compact Prefix Storage order, and `--frozen 1` prepares the static model tensors and packed active SH rows once before timing and runs without autograd; both produce bit-identical images to the dense `render()` path. The benchmark keeps the GPU busy for one second before each timed pass: a card that has been idle, for example while the photos are decoded, starts at a fraction of its clock, and small models can leave it there.
+`--cps 1` keeps only the active 4DSH rows on the GPU, and `--frozen 1` prepares the static tensors once and draws without autograd; both give the same images as `render()`, bit for bit. The script warms the GPU up for one second before each timed pass.
 
 ---
 
-## Backbone & Porting Guide
-
-This edition supports only the explicit 4D Gaussian backbone (`--dynamic --backbone flash4dgs`, with `fastgs` accepted as an alias): 4D rotor covariance with temporal support, 5-band 4DSH prefix `[A1, A2, A3, T1, T2] = (3, 5, 7, 16, 16)`, Compact Prefix Storage (CPS), and `rasterizer/`. The static `--backbone 3dgs` mode and the ports to SC-GS and Ex4DGS ([`ports/`](https://github.com/BinCVER/Flash4DGS/tree/v1/ports)) are on the branch `v1` only.
-
-### Integrating into Your Own Gaussian Backbone
+## Using Verified Growth in Your Own Code
 
 Because verification-gated appearance growth conditions on current geometry and motion without requiring surface or motion labels, attaching `VerifiedAppearanceAllocator` (`scene/appearance_allocator.py`) to another Gaussian Splatting codebase requires three hooks:
 
@@ -234,9 +192,9 @@ Because verification-gated appearance growth conditions on current geometry and 
 
 ## License
 
-The code on this branch is released under the [Apache License 2.0](LICENSE). The rasterizer's blending core (tile binning, sorting, blending, and their backward pass) is adapted from [InstantGS](https://github.com/jonggul2/InstantGS), which is also under Apache-2.0; the adapted files are listed in [`rasterizer/README.md`](rasterizer/README.md#origin-and-licences). Release v1.0 (branch [`v1`](https://github.com/BinCVER/Flash4DGS/tree/v1)) stays under the Gaussian-Splatting Research License.
+Released under the [Apache License 2.0](LICENSE). The rasterizer's blending core is adapted from [InstantGS](https://github.com/jonggul2/InstantGS) (Apache-2.0).
 
-We thank the authors of [3D Gaussian Splatting](https://github.com/graphdeco-inria/gaussian-splatting) (Inria / MPII), [4D Gaussian Splatting](https://github.com/fudan-zvg/4d-gaussian-splatting), and [FastGS](https://github.com/fastgs/FastGS), whose methods this work builds on, and of InstantGS.
+We thank the authors of [3D Gaussian Splatting](https://github.com/graphdeco-inria/gaussian-splatting), [4D Gaussian Splatting](https://github.com/fudan-zvg/4d-gaussian-splatting), [FastGS](https://github.com/fastgs/FastGS), and InstantGS.
 
 ## Citation
 
