@@ -27,10 +27,7 @@ import torch
 
 if __name__ == "__main__":
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-try:
-    from utils.fourdsh import BAND_CHAIN_4D  # the public repository's name for packsh_sh
-except ImportError:
-    from utils.packsh_sh import BAND_CHAIN_4D
+from utils.fourdsh import BAND_CHAIN_4D
 
 BAND_NAMES = ("A1", "A2", "A3", "T1", "T2")
 

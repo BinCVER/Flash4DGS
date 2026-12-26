@@ -104,8 +104,7 @@ def main():
     os.makedirs(frame_dir, exist_ok=True)
 
     with torch.no_grad():
-        gaussians, pipe, views = load_model(a.model_dir, a.iteration)
-        background = torch.tensor([0.0, 0.0, 0.0], device="cuda")
+        gaussians, pipe, views, background = load_model(a.model_dir, a.iteration)
 
         poses = poses_from_json(os.path.join(a.model_dir, "cameras.json"))
         names = serpentine(sorted(poses), {n: poses[n][1] for n in poses})

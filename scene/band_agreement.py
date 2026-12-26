@@ -15,10 +15,7 @@ import math
 
 import torch
 
-try:
-    from gaussian_renderer import flash4dgs_backbone_render as render
-except ImportError:
-    from gaussian_renderer import render
+from gaussian_renderer import render
 from utils.loss_utils import ssim
 from utils.fourdsh import (band_basis, band_rows, band_rows_tensor,
     real_sh_basis, rest_coeff_count, key_range, max_chain_band, UNIT_KEY0)
@@ -518,18 +515,6 @@ def render_compact_trial(pc, camera, pipe, background, cohort, bands,
         image = render(
             camera, pc, pipe, background, override_color=colors,
             use_trained_exp=use_trained_exp)["render"]
-    if getattr(camera, "alpha_mask", None) is not None:
-        image = image * camera.alpha_mask.cuda()
-    return image
-
-
-def _render_fastgs_committed_base(
-        pc, camera, pipe, background, use_trained_exp=False):
-    """Native band-off FastGS base paired with ``render_compact_trial``."""
-    image = render(
-        camera, pc, pipe, background,
-        use_trained_exp=use_trained_exp,
-        detach_base=True)["render"]
     if getattr(camera, "alpha_mask", None) is not None:
         image = image * camera.alpha_mask.cuda()
     return image

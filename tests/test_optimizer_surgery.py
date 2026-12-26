@@ -1,6 +1,6 @@
 """Densification's optimizer surgery must preserve values exactly.
 
-cat_tensors_to_optimizer and _prune_optimizer rebuild every Parameter, its
+_append_gaussians and _prune_optimizer_params rebuild every Parameter, its
 pending gradient and its Adam moments around a topology change. They are
 also the memory peak of the whole training loop, so they get rewritten for
 allocation lifetime -- and a mistake there corrupts training silently,
@@ -49,9 +49,11 @@ def test_cat():
     ext = {"xyz": torch.full((EXT, 3), 9.0, device="cuda"),
            "f_dc": torch.full((EXT, 1, 3), 9.0, device="cuda")}
     old_xyz = model._xyz.detach().clone()
-    out = model.cat_tensors_to_optimizer(ext)
+    model._append_gaussians(ext)
 
-    new = out["xyz"]
+    new = model._xyz
+    assert model.optimizer.param_groups[0]["params"][0] is new
+    assert model._features_dc.shape[0] == N + EXT
     assert new.shape[0] == N + EXT
     assert torch.equal(new.detach()[:N], old_xyz)
     assert torch.equal(new.detach()[N:], ext["xyz"])
@@ -65,7 +67,7 @@ def test_cat():
         assert torch.allclose(
             state[name][:N], torch.full((N, 3), old_value, device="cuda"))
         assert torch.count_nonzero(state[name][N:]) == 0
-    print("cat_tensors_to_optimizer preserves values, grads and moments")
+    print("_append_gaussians preserves values, grads and moments")
 
 
 def test_prune():
@@ -73,9 +75,11 @@ def test_prune():
     keep = torch.tensor([True, False, True, True, False, True, False],
                         device="cuda")
     old_xyz = model._xyz.detach().clone()
-    out = model._prune_optimizer(keep)
+    model._prune_optimizer_params(keep)
 
-    new = out["xyz"]
+    new = model._xyz
+    assert model.optimizer.param_groups[0]["params"][0] is new
+    assert model._features_dc.shape[0] == int(keep.sum())
     assert new.shape[0] == int(keep.sum())
     assert torch.equal(new.detach(), old_xyz[keep])
     assert torch.allclose(
@@ -87,7 +91,7 @@ def test_prune():
         state["exp_avg"], torch.full((int(keep.sum()), 3), 0.5, device="cuda"))
     # The replaced Parameter must not linger in the optimizer's state map.
     assert len(model.optimizer.state) == 2, list(model.optimizer.state)
-    print("_prune_optimizer preserves survivors, grads and moments")
+    print("_prune_optimizer_params preserves survivors, grads and moments")
 
 
 def test_no_grad_case():
@@ -95,10 +99,11 @@ def test_no_grad_case():
     model = build()
     for group in model.optimizer.param_groups:
         group["params"][0].grad = None
-    out = model._prune_optimizer(
+    model._prune_optimizer_params(
         torch.tensor([True, True, False, True, True, False, True],
                      device="cuda"))
-    assert out["xyz"].grad is None
+    assert model._xyz.grad is None
+    assert model._features_dc.grad is None
     print("absent gradients stay absent")
 
 

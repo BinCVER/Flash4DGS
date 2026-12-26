@@ -5,6 +5,10 @@ the GPU sits idle; running this alongside an unrelated training run overlaps
 that read with compute. It touches neither CUDA nor the model, only the
 decode path the trainer would run itself.
 
+The downscale factor comes from GS_PREBUILD_RESOLUTION (default 2, the N3DV
+setting). A cache built here only serves runs with the same -r, black
+background and all frames.
+
 Usage: python scripts/prebuild_frame_cache.py <scene_dir> [<scene_dir> ...]
 """
 import os
@@ -19,9 +23,13 @@ from utils import frame_cache
 from utils.camera_utils import _decode_u8
 
 
-def main():
-    for raw in sys.argv[1:]:
-        path = os.path.abspath(raw)
+def main(argv=None):
+    paths = [os.path.abspath(raw) for raw in (sys.argv[1:] if argv is None else argv)]
+    for path in paths:
+        ply_path = os.path.join(path, "points3d.ply")
+        if not os.path.isfile(ply_path):
+            sys.exit(f"[prebuild] {ply_path} is missing; prepare the scene first")
+    for path in paths:
         args = types.SimpleNamespace(
             source_path=path, resolution=int(os.environ.get("GS_PREBUILD_RESOLUTION", "2")),
             white_background=False, train_test_exp=False, rebuild_frame_cache=False)

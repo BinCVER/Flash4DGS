@@ -1,170 +1,121 @@
-#
-# Copyright (C) 2023, Inria
-# GRAPHDECO research group, https://team.inria.fr/graphdeco
-# All rights reserved.
-#
-# This software is free for non-commercial, research and evaluation use 
-# under the terms of the LICENSE.md file.
-#
-# For inquiries contact  george.drettakis@inria.fr
-#
+"""General math, 4D rotation, learning-rate schedule, RNG, and stdout helpers."""
 
-import torch
-import sys
 from datetime import datetime
-import numpy as np
+import math
 import random
+import sys
+
+import numpy as np
+import torch
+
 
 def inverse_sigmoid(x):
-    return torch.log(x/(1-x))
+    """Compute elementwise logit log(x / (1 - x)) without clamping."""
+    return torch.log(x / (1.0 - x))
 
-def PILtoTorch(pil_image, resolution):
-    resized_image_PIL = pil_image.resize(resolution)
-    resized_image = torch.from_numpy(np.array(resized_image_PIL)) / 255.0
-    if len(resized_image.shape) == 3:
-        return resized_image.permute(2, 0, 1)
-    else:
-        return resized_image.unsqueeze(dim=-1).permute(2, 0, 1)
 
 def get_expon_lr_func(
     lr_init, lr_final, lr_delay_steps=0, lr_delay_mult=1.0, max_steps=1000000
 ):
-    """
-    Copied from Plenoxels
+    """Return a float64 log-linear learning-rate schedule with optional sine delay ramp."""
+    init_f = float(lr_init)
+    final_f = float(lr_final)
+    delay_steps = float(lr_delay_steps)
+    delay_mult = float(lr_delay_mult)
+    horizon = float(max_steps)
 
-    Continuous learning rate decay function. Adapted from JaxNeRF
-    The returned rate is lr_init when step=0 and lr_final when step=max_steps, and
-    is log-linearly interpolated elsewhere (equivalent to exponential decay).
-    If lr_delay_steps>0 then the learning rate will be scaled by some smooth
-    function of lr_delay_mult, such that the initial learning rate is
-    lr_init*lr_delay_mult at the beginning of optimization but will be eased back
-    to the normal learning rate when steps>lr_delay_steps.
-    :param conf: config subtree 'lr' or similar
-    :param max_steps: int, the number of steps during optimization.
-    :return HoF which takes step as input
-    """
-
-    def helper(step):
-        if step < 0 or (lr_init == 0.0 and lr_final == 0.0):
-            # Disable this parameter
+    def lr_at(step):
+        if step < 0 or (init_f == 0.0 and final_f == 0.0):
             return 0.0
-        if lr_delay_steps > 0:
-            # A kind of reverse cosine decay.
-            delay_rate = lr_delay_mult + (1 - lr_delay_mult) * np.sin(
-                0.5 * np.pi * np.clip(step / lr_delay_steps, 0, 1)
-            )
+        if delay_steps > 0.0:
+            ratio = min(max(step / delay_steps, 0.0), 1.0)
+            ramp = delay_mult + (1.0 - delay_mult) * math.sin(0.5 * math.pi * ratio)
         else:
-            delay_rate = 1.0
-        t = np.clip(step / max_steps, 0, 1)
-        log_lerp = np.exp(np.log(lr_init) * (1 - t) + np.log(lr_final) * t)
-        return delay_rate * log_lerp
+            ramp = 1.0
+        tau = min(max(step / horizon, 0.0), 1.0)
+        base = math.exp((1.0 - tau) * math.log(init_f) + tau * math.log(final_f))
+        return float(ramp * base)
 
-    return helper
+    return lr_at
 
-def strip_lowerdiag(L):
-    uncertainty = torch.zeros((L.shape[0], 6), dtype=torch.float, device="cuda")
-
-    uncertainty[:, 0] = L[:, 0, 0]
-    uncertainty[:, 1] = L[:, 0, 1]
-    uncertainty[:, 2] = L[:, 0, 2]
-    uncertainty[:, 3] = L[:, 1, 1]
-    uncertainty[:, 4] = L[:, 1, 2]
-    uncertainty[:, 5] = L[:, 2, 2]
-    return uncertainty
 
 def strip_symmetric(sym):
-    return strip_lowerdiag(sym)
+    """Extract upper-triangular entries (00, 01, 02, 11, 12, 22) from (N, 3, 3) matrices."""
+    return torch.stack(
+        (
+            sym[:, 0, 0],
+            sym[:, 0, 1],
+            sym[:, 0, 2],
+            sym[:, 1, 1],
+            sym[:, 1, 2],
+            sym[:, 2, 2],
+        ),
+        dim=-1,
+    )
 
-def build_rotation(r):
-    norm = torch.sqrt(r[:,0]*r[:,0] + r[:,1]*r[:,1] + r[:,2]*r[:,2] + r[:,3]*r[:,3])
-
-    q = r / norm[:, None]
-
-    R = torch.zeros((q.size(0), 3, 3), device='cuda')
-
-    r = q[:, 0]
-    x = q[:, 1]
-    y = q[:, 2]
-    z = q[:, 3]
-
-    R[:, 0, 0] = 1 - 2 * (y*y + z*z)
-    R[:, 0, 1] = 2 * (x*y - r*z)
-    R[:, 0, 2] = 2 * (x*z + r*y)
-    R[:, 1, 0] = 2 * (x*y + r*z)
-    R[:, 1, 1] = 1 - 2 * (x*x + z*z)
-    R[:, 1, 2] = 2 * (y*z - r*x)
-    R[:, 2, 0] = 2 * (x*z - r*y)
-    R[:, 2, 1] = 2 * (y*z + r*x)
-    R[:, 2, 2] = 1 - 2 * (x*x + y*y)
-    return R
-
-def build_scaling_rotation(s, r):
-    L = torch.zeros((s.shape[0], 3, 3), dtype=torch.float, device="cuda")
-    R = build_rotation(r)
-
-    L[:,0,0] = s[:,0]
-    L[:,1,1] = s[:,1]
-    L[:,2,2] = s[:,2]
-
-    L = R @ L
-    return L
 
 def build_rotation_4d(l, r):
-    # RT-4DGS (fudan-zvg): a 4D rotation as the isoclinic pair of unit
-    # quaternions (l, r), assembled as M_l @ M_r with the upstream axis flip.
-    l_norm = torch.norm(l, dim=-1, keepdim=True)
-    r_norm = torch.norm(r, dim=-1, keepdim=True)
+    """Build (N, 4, 4) SO(4) rotation matrices from left and right (N, 4) quaternions."""
+    u = l / torch.linalg.vector_norm(l, dim=-1, keepdim=True)
+    w = r / torch.linalg.vector_norm(r, dim=-1, keepdim=True)
+    u0, u1, u2, u3 = u.unbind(dim=-1)
+    w0, w1, w2, w3 = w.unbind(dim=-1)
 
-    q_l = l / l_norm
-    q_r = r / r_norm
+    left = torch.stack(
+        (
+            torch.stack((u0, -u1, -u2, -u3), dim=-1),
+            torch.stack((u1, u0, -u3, u2), dim=-1),
+            torch.stack((u2, u3, u0, -u1), dim=-1),
+            torch.stack((u3, -u2, u1, u0), dim=-1),
+        ),
+        dim=-2,
+    )
+    right = torch.stack(
+        (
+            torch.stack((w0, w1, w2, w3), dim=-1),
+            torch.stack((-w1, w0, -w3, w2), dim=-1),
+            torch.stack((-w2, w3, w0, -w1), dim=-1),
+            torch.stack((-w3, -w2, w1, w0), dim=-1),
+        ),
+        dim=-2,
+    )
+    # Reverse rows and columns so the quaternion scalar slot maps to the 4th (time) axis.
+    return torch.flip(left @ right, dims=(-2, -1))
 
-    a, b, c, d = q_l.unbind(-1)
-    p, q, r, s = q_r.unbind(-1)
-
-    M_l = torch.stack([a,-b,-c,-d,
-                       b, a,-d, c,
-                       c, d, a,-b,
-                       d,-c, b, a]).view(4,4,-1).permute(2,0,1)
-    M_r = torch.stack([ p, q, r, s,
-                       -q, p,-s, r,
-                       -r, s, p,-q,
-                       -s,-r, q, p]).view(4,4,-1).permute(2,0,1)
-    A = M_l @ M_r
-    A = A.flip(1,2)
-    return A
 
 def build_scaling_rotation_4d(s, l, r):
-    L = torch.zeros((s.shape[0], 4, 4), dtype=torch.float, device="cuda")
-    R = build_rotation_4d(l, r)
+    """Build (N, 4, 4) 4D scale-rotation factors Q diag(s) from scales and two quaternions."""
+    return build_rotation_4d(l, r) * s.unsqueeze(-2)
 
-    L[:,0,0] = s[:,0]
-    L[:,1,1] = s[:,1]
-    L[:,2,2] = s[:,2]
-    L[:,3,3] = s[:,3]
 
-    L = R @ L
-    return L
+class _StdoutProxy:
+    """Wrap standard output to discard output when silent or stamp newline-terminated writes."""
+
+    def __init__(self, stream, silent):
+        self._stream = stream
+        self._silent = bool(silent)
+
+    def write(self, text):
+        if self._silent:
+            return len(text)
+        if text.endswith("\n"):
+            stamp = datetime.now().strftime("%d/%m %H:%M:%S")
+            text = text[:-1] + f" [{stamp}]\n"
+        return self._stream.write(text)
+
+    def flush(self):
+        return self._stream.flush()
+
+    def __getattr__(self, name):
+        return getattr(self._stream, name)
+
 
 def safe_state(silent, seed=0):
-    old_f = sys.stdout
-    class F:
-        def __init__(self, silent):
-            self.silent = silent
-
-        def write(self, x):
-            if not self.silent:
-                if x.endswith("\n"):
-                    old_f.write(x.replace("\n", " [{}]\n".format(str(datetime.now().strftime("%d/%m %H:%M:%S")))))
-                else:
-                    old_f.write(x)
-
-        def flush(self):
-            old_f.flush()
-
-    sys.stdout = F(silent)
-
-    seed = int(seed)
-    random.seed(seed)
-    np.random.seed(seed % (2 ** 32))
-    torch.manual_seed(seed)
-    torch.cuda.set_device(torch.device("cuda:0"))
+    """Configure timestamped or silent stdout, seed global RNGs, and select CUDA device 0."""
+    sys.stdout = _StdoutProxy(sys.stdout, silent)
+    seed_int = int(seed)
+    random.seed(seed_int)
+    np.random.seed(seed_int % (2**32))
+    torch.manual_seed(seed_int)
+    if torch.cuda.is_available():
+        torch.cuda.set_device(0)

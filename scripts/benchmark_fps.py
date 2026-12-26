@@ -13,11 +13,18 @@ Their protocol (SpacetimeGaussians/test.py and its renderer):
     image writing or metrics;
   * the reported figure is the mean over the kept frames.
 
-One addition: with several models given, the passes interleave. The GPU's
+Two additions. With several models given, the passes interleave. The GPU's
 clocks fall as it heats -- five scenes measured back to back gave
 576/580/446/505/658 FPS while a comparable model measured alone on a cool
 card gave 722 -- so interleaving spreads that drift over every model
 instead of penalizing whichever runs last.
+
+And the GPU multiplies matrices for a second before each pass, outside the
+clock. The driver slows down a card that has been idle, for example while the
+photos were decoded, and raises the clock only once the card looks busy:
+after about 0.3 s, which is half of a run of four passes, or not at all while
+a small model keeps the card waiting most of the time. One N3DV model read
+2070 and 2609 FPS from a sleeping card, 3848 and 3861 FPS with the matrices.
 
 --aligned 1 narrows the timed region to what the baseline times: their
 screenspace buffer is allocated before their first synchronize and their
@@ -46,12 +53,14 @@ active rows from the CPS buffer.  It needs a Flash4DGS rasterizer build with
 CPS layout support; models without levels (Uniform 4DSH) store every row and
 stay dense.
 
---frozen 1 draws through gaussian_renderer.freeze_flash4dgs_render, the
-forward-only 4D inference path: what does not depend on the frame (the
-activated parameters, the CPS layout, the time-independent terms of the 4D
-slice) is prepared once before the clock starts, and the kernel keeps no state
-for a backward pass.  The pixels are those of the default path (--check 1
-compares them with the ground truth all the same).
+--frozen 1 draws through gaussian_renderer.freeze_flash4dgs_render
+(external/batch-rast/batch_render.freeze): static model inputs (detached
+contiguous raw parameters with scaling_modifier applied, active SH rows packed
+into CPS order when given dense storage with levels, background tuple, 3D/2D
+Mip filter settings, and precomputed camera-tone scale) are prepared once
+before the clock starts, and each frame draws through the batch rasterizer
+without autograd.  The pixels are bit-identical to the default render() path
+(--check 1 compares them with the ground truth all the same).
 
 Usage: python scripts/benchmark_fps.py <model_dir> [<model_dir> ...]
        [--passes 4] [--warmup 11] [--iteration 7000] [--aligned 1]
@@ -59,7 +68,6 @@ Usage: python scripts/benchmark_fps.py <model_dir> [<model_dir> ...]
        [--cps 1] [--frozen 1]
 Every flag takes a value, so it is --aligned 1, never a bare --aligned.
 """
-import argparse
 import math
 import os
 import sys
@@ -70,37 +78,31 @@ import torch
 sys.path.insert(0, os.getcwd())
 
 import scene  # noqa: F401,E402  (package must load before its submodules)
-from arguments import ModelParams, PipelineParams, get_combined_args  # noqa: E402
 from gaussian_renderer import GaussianModel, render  # noqa: E402
 from render import (configure_render_backend, load_backend_config,  # noqa: E402
-                    resolve_backend_config, restore_csa_render_state,
-                    restore_pipeline_render_state)
+                    load_model_args, resolve_backend_config,
+                    restore_csa_render_state)
 from scene import Scene  # noqa: E402
+from training.options import bind_mip_filters  # noqa: E402
 
 
 def load_model(model_dir, iteration):
-    argv = sys.argv
-    sys.argv = ["benchmark_fps.py", "-m", model_dir]
-    try:
-        parser = argparse.ArgumentParser()
-        model = ModelParams(parser, sentinel=True)
-        pipeline = PipelineParams(parser)
-        args = get_combined_args(parser)
-        dataset, pipe = model.extract(args), pipeline.extract(args)
-    finally:
-        sys.argv = argv
-
+    """Load a saved 4D model, pipeline parameters, held-out test views, and background."""
+    dataset, pipe = load_model_args(model_dir, "benchmark_fps.py")
     config = load_backend_config(dataset.model_path)
     backend, mult = resolve_backend_config(dataset.model_path, config=config)
     gaussians = GaussianModel(
         dataset.sh_degree, gaussian_dim=4, time_duration=(0.0, 1.0),
         rot_4d=True, sh_degree_t=int(getattr(dataset, "sh_degree_t", 2)))
+    mip_filter_3d = bool(getattr(dataset, "mip_filter_3d", False))
     scn = Scene(dataset, gaussians, load_iteration=iteration, shuffle=False,
-                skip_train_cameras=True)
+                skip_train_cameras=not mip_filter_3d)
+    bind_mip_filters(dataset, scn, gaussians)
     configure_render_backend(gaussians, backend, mult)
-    restore_pipeline_render_state(pipe, config)
-    restore_csa_render_state(gaussians, dataset.model_path, iteration, config)
-    return gaussians, pipe, scn.getTestCameras()
+    restore_csa_render_state(gaussians, dataset.model_path, scn.loaded_iter, config)
+    bg_vals = [1.0, 1.0, 1.0] if getattr(dataset, "white_background", False) else [0.0, 0.0, 0.0]
+    background = torch.tensor(bg_vals, dtype=torch.float32, device="cuda")
+    return gaussians, pipe, scn.getTestCameras(), background
 
 
 def pack_for_render(gaussians):
@@ -108,8 +110,8 @@ def pack_for_render(gaussians):
     model has no per-Gaussian prefix levels and therefore stays dense."""
     from gaussian_renderer import FLASH4DGS_CPS_AVAILABLE
     if not FLASH4DGS_CPS_AVAILABLE:
-        sys.exit("[fps] --cps 1 needs a flash4dgs_rasterizer build with CPS SH layout "
-                 "(rebuild submodules/flash4dgs-rasterizer)")
+        sys.exit("[fps] --cps 1 needs external/batch-rast built "
+                 "(run: cd external/batch-rast && python setup.py build_ext --inplace)")
     if gaussians.csa_levels is None or gaussians.csa_units is not None:
         return False
     gaussians.csa_pack_dense_storage()
@@ -122,8 +124,8 @@ def frozen_render_fn(gaussians, pipe, background):
     from gaussian_renderer import (FLASH4DGS_INFERENCE_AVAILABLE,
                                    freeze_flash4dgs_render)
     if not FLASH4DGS_INFERENCE_AVAILABLE:
-        sys.exit("[fps] --frozen 1 needs a flash4dgs_rasterizer build with the inference "
-                 "path (rebuild submodules/flash4dgs-rasterizer)")
+        sys.exit("[fps] --frozen 1 needs external/batch-rast built "
+                 "(run: cd external/batch-rast && python setup.py build_ext --inplace)")
     return freeze_flash4dgs_render(gaussians, pipe, background)
 
 
@@ -167,37 +169,15 @@ def require_idle(flags, max_util=25, max_mem_mib=4000):
 def aligned_render_fn(gaussians, pipe, views, background):
     """Render closure whose timed work matches the STG baseline's.
 
-    Three things our render() does inside the clock that theirs does outside:
-    it allocates the (N,4) screenspace buffer, it allocates a full-resolution
-    int metric_map, and it calls .nonzero() on the visibility mask, which
-    forces a blocking device-to-host copy. Theirs allocates its screenspace
-    buffer before the first synchronize and takes radii > 0 after the last one
-    (SpacetimeGaussians renderer/__init__.py:291, :192). Hoisting the two
-    buffers and skipping nonzero() leaves the two timed regions comparable.
-
-    The kernel reads neither buffer -- means2D is absent from the arguments
-    passed to the rasterizer, and metric_map is only written, and only when
-    get_flag is set -- so one allocation each serves every frame.
+    Skips the blocking visibility nonzero() call and display clamping inside
+    the timed region so the timed work matches the baseline operation for
+    operation.
     """
-    from gaussian_renderer import render_fastgs
-
-    xyz = gaussians.get_xyz
-    screenspace = torch.zeros((xyz.shape[0], 4), dtype=xyz.dtype,
-                              requires_grad=True, device="cuda") + 0
-    try:
-        screenspace.retain_grad()
-    except Exception:
-        pass
-    metric_map = torch.zeros(
-        int(views[0].image_height) * int(views[0].image_width),
-        dtype=torch.int, device="cuda")
-
     def render_one(view):
-        return render_fastgs(view, gaussians, pipe, background,
-                             metric_map=metric_map,
-                             screenspace_points=screenspace,
-                             want_visibility=False,
-                             clamp_output=False)
+        """Render one view without visibility extraction or display clamping."""
+        return render(view, gaussians, pipe, background,
+                      want_visibility=False,
+                      clamp_output=False)
     return render_one
 
 
@@ -267,6 +247,7 @@ def ex4dgs_render_fn(gaussians, pipe, views, background, kernel_size=0.1,
     sh_degree = int(pc.active_sh_degree)
 
     def render_one(view):
+        """Slice the 4D model at view.time and render through Ex4DGS's rasterizer."""
         t = float(view.time)
         dt = t - mu_t                                                    # (N, 1)
         marginal = torch.exp(-0.5 * dt * dt / cov_t)
@@ -304,6 +285,7 @@ def check_render(label, gaussians, pipe, views, background, fns, stride=10):
     """PSNR of every path against the ground truth (and between paths) on
     every `stride`-th test frame, so the timed renders are known to be right."""
     def psnr(a, b):
+        """Whole-image PSNR in dB between two [0, 1] tensors."""
         return float(-10.0 * torch.log10(((a - b) ** 2).mean()))
     names = list(fns)
     acc = {n: [] for n in names}
@@ -326,6 +308,18 @@ def check_render(label, gaussians, pipe, views, background, fns, stride=10):
     print(f"[check] {label:44s} {len(views[::stride])} frames  {line}")
 
 
+WAKE_SECONDS = 1.0
+
+
+def wake_gpu():
+    """Bring an idle GPU up to its full clock; nothing is left in its queue."""
+    block = torch.ones(2048, 2048, device="cuda")
+    end = time.perf_counter() + WAKE_SECONDS
+    while time.perf_counter() < end:
+        torch.mm(block, block)
+        torch.cuda.synchronize()
+
+
 def timed_pass(gaussians, pipe, views, background, warmup, render_fn=None):
     """One pass over the cameras; returns the kept per-frame seconds."""
     kept = []
@@ -344,6 +338,7 @@ def timed_pass(gaussians, pipe, views, background, warmup, render_fn=None):
 
 
 def main():
+    """Run interleaved STG-protocol FPS measurements across one or more models."""
     argv = sys.argv[1:]
     flags, dirs, i = {}, [], 0
     while i < len(argv):                  # a flag consumes its value, so that
@@ -355,6 +350,7 @@ def main():
             i += 1
 
     def opt(flag, default):
+        """Parse an integer flag value or return its default."""
         return int(flags.get(flag, default))
     passes, warmup = opt("--passes", 4), opt("--warmup", 11)
     iteration = opt("--iteration", 30000)
@@ -373,7 +369,6 @@ def main():
     frozen = "--frozen" in flags and flags["--frozen"] not in ("0", "false")
 
     require_idle(flags)
-    background = torch.tensor([0.0, 0.0, 0.0], device="cuda")
     loaded, samples = [], {(d, r): [] for d in dirs for r in paths}
     csr = set()
     with torch.no_grad():
@@ -382,36 +377,38 @@ def main():
             if packed and pack_for_render(loaded[-1][1]):
                 csr.add(d)
         fns = {}
-        for d, g, p, v in loaded:
+        for d, g, p, v, bg in loaded:
             if frozen:
-                fns[(d, "flash4dgs")] = frozen_render_fn(g, p, background)
+                fns[(d, "flash4dgs")] = frozen_render_fn(g, p, bg)
             else:
-                fns[(d, "flash4dgs")] = aligned_render_fn(g, p, v, background) if aligned else None
+                fns[(d, "flash4dgs")] = aligned_render_fn(g, p, v, bg) if aligned else None
             # The Ex4DGS path imports Ex4DGS's rasterizer; build it only on request.
-            fns[(d, "ex4dgs")] = (ex4dgs_render_fn(g, p, v, background, kernel_size)
+            fns[(d, "ex4dgs")] = (ex4dgs_render_fn(g, p, v, bg, kernel_size)
                                   if "ex4dgs" in paths else None)
         if check:
-            for d, g, p, v in loaded:
-                check_render("/".join(d.rstrip("/").split("/")[-2:]), g, p, v, background,
+            for d, g, p, v, bg in loaded:
+                check_render("/".join(d.rstrip("/").split("/")[-2:]), g, p, v, bg,
                              {r: fns[(d, r)] for r in paths})
         for _ in range(passes):
-            for d, gaussians, pipe, views in loaded:
+            for d, gaussians, pipe, views, bg in loaded:
                 for r in paths:
+                    wake_gpu()
                     samples[(d, r)] += timed_pass(
-                        gaussians, pipe, views, background, warmup, fns[(d, r)])
+                        gaussians, pipe, views, bg, warmup, fns[(d, r)])
 
     scope = ("timed region matched to the baseline's: buffers preallocated, "
              "no visibility nonzero()" if aligned else
              "the full render call")
     if frozen:
         scope = ("the frozen draw: frame-independent inputs prepared before "
-                 "the clock, no state kept for a backward pass")
+                 "the clock, drawn without autograd")
     print(f"device: {torch.cuda.get_device_name(0)}; STG protocol: "
           f"{passes} passes, {warmup} warmup frames per pass, mean of "
-          f"per-frame times around {scope}; ex4dgs path = "
+          f"per-frame times around {scope}; GPU woken by {WAKE_SECONDS:g} s of "
+          f"matrix products before each pass; ex4dgs path = "
           f"diff_gaussian_rasterization_df with python-side 4D slicing and 4DSH "
           f"colours, per-frame buffers inside the clock, kernel_size {kernel_size:g}")
-    for d, gaussians, pipe, views in loaded:
+    for d, gaussians, pipe, views, _ in loaded:
         for r in paths:
             s = samples[(d, r)]
             mean_ms = 1000.0 * sum(s) / len(s)

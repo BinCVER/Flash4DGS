@@ -7,7 +7,7 @@ Pins the pieces the smoke run cannot reach quickly:
   every level at 3 (angular full) must produce nonzero gradients in
   rest rows 15..30 (the T1 block) and zero beyond.
 
-Run in the lucid env: python scripts/test_csa_4d_chain.py
+Run: python tests/test_fourdsh_bands.py
 """
 import math
 import os
@@ -137,7 +137,8 @@ def make_camera(model, time=0.4):
 def test_dense_probe_reaches_temporal_block():
     from gaussian_renderer import FLASH4DGS_RASTERIZER_AVAILABLE
     if not FLASH4DGS_RASTERIZER_AVAILABLE:
-        print("temporal-block CUDA render sub-test skipped (flash4dgs_rasterizer not built)")
+        print("temporal-block CUDA render sub-test skipped (external/batch-rast not built; "
+              "run: cd external/batch-rast && python setup.py build_ext --inplace)")
         return
     from gaussian_renderer import render
     m = make_model()

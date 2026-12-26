@@ -23,7 +23,6 @@
 # this quantity.
 #
 
-import hashlib
 import json
 import math
 import time
@@ -32,6 +31,7 @@ import random
 
 import torch
 
+from scene.cameras import load_gt
 from scene.band_probe import ZeroPointBandProbe
 from scene.band_agreement import (
     _probation_view_key,
@@ -58,14 +58,6 @@ from utils.training_resume import (
     scheduled_densification_iterations,
     scheduled_fastgs_final_prunes,
 )
-
-try:
-    # The 3dgs_accel rasterizer requires dc/shs passed separately on the SH
-    # path (separate_sh=False feeds it an empty dc buffer -> CUDA crash).
-    from diff_gaussian_rasterization import SparseGaussianAdam  # noqa: F401
-    SEPARATE_SH = True
-except Exception:
-    SEPARATE_SH = False
 
 
 PROBATION_PROBE_SEMANTICS = "batch_frozen_distinct_v1"
@@ -95,37 +87,6 @@ def active_scalars(levels):
     """C(d) = sum_i 3 * rest_rows(d_i) from a levels tensor."""
     lv = levels.long()
     return int((3 * rest_prefix_tensor(lv)).sum().item())
-
-
-def level_histogram(levels, through=8):
-    """JSON-ready full SH histogram, including empty high-level bins."""
-    lv = levels.long()
-    return {
-        f"d{degree}": int((lv == degree).sum().item())
-        for degree in range(int(through) + 1)
-    }
-
-
-def owner_order_sha256(owners):
-    values = torch.as_tensor(
-        owners, dtype=torch.int64).detach().cpu().contiguous()
-    return hashlib.sha256(values.numpy().tobytes()).hexdigest()
-
-
-def standard_loss_screen_certificate_sha256(owners, gains, floors,
-                                            lower_bounds):
-    """Hash the frozen owner order and its float64 S certificates."""
-    owner_values = torch.as_tensor(
-        owners, dtype=torch.int64).detach().cpu().contiguous()
-    certificate = torch.stack((
-        torch.as_tensor(gains, dtype=torch.float64),
-        torch.as_tensor(floors, dtype=torch.float64),
-        torch.as_tensor(lower_bounds, dtype=torch.float64),
-    ), dim=1).detach().cpu().contiguous()
-    digest = hashlib.sha256()
-    digest.update(owner_values.numpy().tobytes())
-    digest.update(certificate.numpy().tobytes())
-    return digest.hexdigest()
 
 
 def dual_probe_partition(num_views):
@@ -365,14 +326,14 @@ def rendered_band_saliency(gaussians, cameras, gts, pipe, background, max_band,
     called, so it would rank on gradient noise.
     """
     import gaussian_renderer as _gr
-    render = getattr(_gr, "flash4dgs_backbone_render", _gr.render)
+    render = _gr.render
     from utils.loss_utils import l1_loss, ssim
 
     rest = gaussians._features_rest
     sal = torch.zeros((rest.shape[0], max_band), device=rest.device)
     for camera, gt in zip(cameras, gts):
         pkg = render(camera, gaussians, pipe, background,
-                     use_trained_exp=use_trained_exp, separate_sh=SEPARATE_SH)
+                     use_trained_exp=use_trained_exp)
         img = pkg["render"]
         if camera.alpha_mask is not None:
             img = img * camera.alpha_mask.to(img.device)
@@ -1676,6 +1637,7 @@ class VerifiedAppearanceAllocator:
 
 VIEW_STREAM_SEED = 20260722          # the driver's W, R, V stream
 VIEW_REDRAW_SEED = 20261112
+SH_GRADIENT_RULES = ("gaurep", "learned_mask")   # growth rules that read the training steps' dense SH gradient
 
 
 def build_observation_queue(centers, frames, events, window_views, check_views,
@@ -2065,16 +2027,9 @@ class AppearanceGrowthDriver:
         return self.is_probation and self.allocator.probation_active
 
     @property
-    def _attribution_cameras(self):
-        if self.allocator.screen_views == 0:
-            return self._gate_refine_cameras
-        return self._gate_screen_cameras
-
-    @property
-    def _attribution_gts(self):
-        if self.allocator.screen_views == 0:
-            return self._gate_refine_gts
-        return self._gate_screen_gts
+    def reads_sh_grad(self):
+        """Whether a training step's dense SH gradient is read before the optimizer step."""
+        return self.probation_active or self.growth_rule in SH_GRADIENT_RULES
 
     def configure_scene(self, scene):
         """Resolve the fixed, direction-covering S/G/V camera split.
@@ -2204,59 +2159,6 @@ class AppearanceGrowthDriver:
         if screen_count == 0:
             self._gate_screen_gts = self._gate_refine_gts
         self._configured_scene_id = scene_id
-
-
-
-    def training_cameras(self, scene, iteration=None):
-        """Ordinary training pool under the selected probation protocol."""
-        cameras = list(scene.getTrainCameras())
-        if not self.is_probation:
-            return cameras
-        self.configure_scene(scene)
-        if self.probation_protocol == "inplace_main_loss_lease" \
-                and iteration is not None \
-                and self.start_iter <= int(iteration) < self.growth_end_iter:
-            heldout = (
-                set(self.gate_screen_names)
-                | set(self.gate_refine_names)
-                | set(self.gate_verify_names))
-            cameras = [
-                camera for camera in cameras
-                if self._camera_name(camera) not in heldout]
-            if not cameras:
-                raise RuntimeError(
-                    "in-place lease gate split leaves no training camera")
-        return cameras
-
-    @staticmethod
-    def _persistent_grads_clear(gaussians):
-        seen = set()
-        for name in ("optimizer", "shoptimizer", "exposure_optimizer"):
-            optimizer = getattr(gaussians, name, None)
-            if optimizer is None:
-                continue
-            for group in optimizer.param_groups:
-                for parameter in group["params"]:
-                    if id(parameter) in seen:
-                        continue
-                    seen.add(id(parameter))
-                    grad = parameter.grad
-                    if grad is not None and bool(torch.count_nonzero(grad)):
-                        return False
-        return True
-
-    @staticmethod
-    def _clear_persistent_grads(gaussians):
-        seen = set()
-        for name in ("optimizer", "shoptimizer", "exposure_optimizer"):
-            optimizer = getattr(gaussians, name, None)
-            if optimizer is None or id(optimizer) in seen:
-                continue
-            seen.add(id(optimizer))
-            optimizer.zero_grad(set_to_none=True)
-
-
-
 
     def assert_topology_safe(self, iteration=None, event="topology change"):
         """Fail before a topology mutation can invalidate an active trial."""
@@ -3572,7 +3474,7 @@ class AppearanceGrowthDriver:
         if self.view_queue_enabled:
             cams = self._queued_views(scene, count, excluded)
             gts = [
-                c.original_image.to(self.allocator.device).clamp(0.0, 1.0)
+                load_gt(c, self.allocator.device).clamp(0.0, 1.0)
                 for c in cams
             ]
             return cams, gts
@@ -3590,7 +3492,7 @@ class AppearanceGrowthDriver:
         else:
             cams = self._structured_views(scene, cams, count, bool(excluded))
         gts = [
-            c.original_image.to(self.allocator.device).clamp(0.0, 1.0)
+            load_gt(c, self.allocator.device).clamp(0.0, 1.0)
             for c in cams
         ]
         return cams, gts
@@ -4024,7 +3926,7 @@ class AppearanceGrowthDriver:
     def _probe_one_view(self, gaussians, camera, gt, objective=None):
         """Return one next-band response without touching persistent state."""
         import gaussian_renderer as _gr
-        render = getattr(_gr, "flash4dgs_backbone_render", _gr.render)
+        render = _gr.render
         from gaussian_renderer import _use_packed_rasterizer
         from scene.band_agreement import image_objective
 
@@ -4040,11 +3942,8 @@ class AppearanceGrowthDriver:
         # With the mixed-order rasterizer the probe is the CSR buffer grown by
         # one band, which costs a few rows per Gaussian instead of a full dense
         # (N, rest_coeff_count(L), 3) leaf and its gradient.
-        # Use the exact same dispatch predicate as render(); checking extension
-        # availability alone can choose a CSR probe while separate_sh=False
-        # sends the actual render down the dense fallback.
         packed_probe = packed and _use_packed_rasterizer(
-            gaussians, override_color=None, separate_sh=SEPARATE_SH)
+            gaussians, override_color=None)
         probe_leaf = None
         saved_deg = gaussians.active_sh_degree
         saved_deg_t = getattr(gaussians, "active_sh_degree_t", 0)
@@ -4065,7 +3964,6 @@ class AppearanceGrowthDriver:
             probe_leaf = gaussians._features_rest
         try:
             pkg = render(camera, gaussians, self.pipe, self.background,
-                         separate_sh=SEPARATE_SH,
                          use_trained_exp=self.train_test_exp,
                          csa_probe_next_band=True)
             image = pkg["render"]
@@ -4139,7 +4037,7 @@ class AppearanceGrowthDriver:
         per-pixel L1 residual, obtained as the gradient of the residual-weighted image
         with respect to a constant per-Gaussian colour (as in report_active_capacity.py)."""
         import gaussian_renderer as _gr
-        render = getattr(_gr, "flash4dgs_backbone_render", _gr.render)
+        render = _gr.render
         with torch.no_grad():
             img = render(camera, gaussians, self.pipe, self.background,
                          use_trained_exp=self.train_test_exp)["render"]

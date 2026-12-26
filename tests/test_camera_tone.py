@@ -7,7 +7,7 @@
    (camera-mean) part, which is exactly what the gauge leaves to the scene.
 4. ``detach`` applies the gains without sending gradient to them; state_dict round-trips, with the rows (gains
    and Adam moments) matched by camera label, and a state that cannot be matched is refused.
-Run inside the lucid env:  python scripts/test_camera_tone.py
+Run: python tests/test_camera_tone.py
 """
 import copy
 import os

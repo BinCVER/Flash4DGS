@@ -20,36 +20,29 @@ import torch
 sys.path.insert(0, os.getcwd())
 
 import scene  # noqa: F401,E402
-from arguments import ModelParams, PipelineParams, get_combined_args  # noqa: E402
 from gaussian_renderer import GaussianModel, render  # noqa: E402
 from render import (configure_render_backend, load_backend_config,  # noqa: E402
-                    resolve_backend_config, restore_csa_render_state,
-                    restore_pipeline_render_state)
+                    load_model_args, resolve_backend_config,
+                    restore_csa_render_state)
 from scene import Scene  # noqa: E402
+from training.options import bind_mip_filters  # noqa: E402
 
 ROWS = [0, 3, 8, 15, 31, 47]
 
 
 def load(model_dir, iteration):
-    argv = sys.argv
-    sys.argv = ["report_active_capacity.py", "-m", model_dir]
-    try:
-        parser = argparse.ArgumentParser()
-        model = ModelParams(parser, sentinel=True)
-        pipeline = PipelineParams(parser)
-        args = get_combined_args(parser)
-        dataset, pipe = model.extract(args), pipeline.extract(args)
-    finally:
-        sys.argv = argv
+    """Load a saved 4D model, pipeline parameters, and scene for capacity reporting."""
+    dataset, pipe = load_model_args(model_dir, "report_active_capacity.py")
     config = load_backend_config(dataset.model_path)
     backend, mult = resolve_backend_config(dataset.model_path, config=config)
     gaussians = GaussianModel(dataset.sh_degree, gaussian_dim=4, time_duration=(0.0, 1.0),
                               rot_4d=True, sh_degree_t=int(getattr(dataset, "sh_degree_t", 2)))
+    mip_filter_3d = bool(getattr(dataset, "mip_filter_3d", False))
     scn = Scene(dataset, gaussians, load_iteration=iteration, shuffle=False,
-                skip_train_cameras=True)
+                skip_train_cameras=not mip_filter_3d)
+    bind_mip_filters(dataset, scn, gaussians)
     configure_render_backend(gaussians, backend, mult)
-    restore_pipeline_render_state(pipe, config)
-    if not restore_csa_render_state(gaussians, dataset.model_path, iteration, config):
+    if not restore_csa_render_state(gaussians, dataset.model_path, scn.loaded_iter, config):
         # Native uniform baseline without a level sidecar: every row active.
         gaussians.csa_levels = torch.full((gaussians.get_xyz.shape[0],), 5,
                                           dtype=torch.uint8, device="cuda")
@@ -57,6 +50,7 @@ def load(model_dir, iteration):
 
 
 def measure(model_dir, iteration, n_views):
+    """Compute unweighted and blending-weight-weighted active optional SH row shares."""
     gaussians, pipe, scn = load(model_dir, iteration)
     bg = torch.tensor([0.0, 0.0, 0.0], device="cuda")
     views = scn.getTestCameras()
@@ -78,6 +72,7 @@ def measure(model_dir, iteration, n_views):
 
 
 def main():
+    """Report model and image-weighted active SH capacity for each saved model."""
     ap = argparse.ArgumentParser()
     ap.add_argument("model_dirs", nargs="+")
     ap.add_argument("--iteration", type=int, default=30000)

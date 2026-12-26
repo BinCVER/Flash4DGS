@@ -4,9 +4,7 @@ The test uses a differentiable fake renderer, so it runs on CPU without a
 rasterizer launch while still exercising CsaTrainingDriver.on_iteration's
 dense, legacy-packed, and packed-rasterizer control flow.
 
-Usage:
-    PYTHONPATH=. python scripts/test_csa_probe_grad_isolation.py
-    PYTHONPATH=. python scripts/test_csa_probe_grad_isolation.py --device cuda
+Run: python tests/test_band_probe_isolation.py [--device cuda]
 """
 
 import argparse

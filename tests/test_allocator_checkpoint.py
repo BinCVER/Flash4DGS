@@ -6,8 +6,8 @@
 # even when the saved dense tensor is deliberately corrupted with nonzero
 # inactive rows.
 #
-# Usage (repo root, official rasterizer on PYTHONPATH, GPU free):
-#   python scripts/test_csa_checkpoint.py
+# Usage (repo root, GPU free):
+#   python tests/test_allocator_checkpoint.py
 #
 
 import os
@@ -32,6 +32,9 @@ def _tiny_model(n=4, sh_degree=3):
     g._scaling = nn.Parameter(torch.randn(n, 3, device="cuda"))
     g._rotation = nn.Parameter(torch.randn(n, 4, device="cuda"))
     g._opacity = nn.Parameter(torch.randn(n, 1, device="cuda"))
+    g._t = nn.Parameter(torch.randn(n, 1, device="cuda"))
+    g._scaling_t = nn.Parameter(torch.randn(n, 1, device="cuda"))
+    g._rotation_r = nn.Parameter(torch.randn(n, 4, device="cuda"))
     g.max_radii2D = torch.zeros(n, device="cuda")
     g._exposure = nn.Parameter(torch.eye(3, 4, device="cuda")[None].repeat(1, 1, 1))
     g.pretrained_exposures = None
@@ -88,11 +91,15 @@ def main():
     if active.any():
         assert dst._features_rest.data[active].abs().max().item() > 0.0
 
-    # 4. Backward-compat: a legacy 12-tuple (no csa_levels) restores as vanilla.
+    # 4. A legacy 3D 12-tuple is refused on a 4D GaussianModel.
     legacy = tuple(model_args[:12])
     dst2 = _tiny_model(n)
-    dst2.restore(legacy, opt)
-    assert dst2.csa_levels is None, "legacy checkpoint must restore csa_levels=None"
+    try:
+        dst2.restore(legacy, opt)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("legacy 3D 12-tuple checkpoint must be rejected with ValueError")
 
     print("test_csa_checkpoint PASS")
 

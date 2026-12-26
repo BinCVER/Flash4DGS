@@ -51,7 +51,7 @@
         <span>Launch live training on a local or SSH-tunneled GPU (<code>ssh -L 6010:127.0.0.1:6010 user@gpu-host</code>):</span>
         <button class="copy-btn" type="button" id="copy-cli">Copy</button>
       </div>
-      <pre id="cli-text">python train.py -s data/N3V/sear_steak -m output/sear_steak --dynamic --backbone fastgs --fastgs_unstride_sh --fastgs_unstride_geometry --fastgs_stock_densify --batch_size 4 --eval -r 2 --iterations 7000 --sh_degree 3 --cache_images_uint8 --data_device cpu --t_init_fraction 0.035 --depth_l1_weight_init 0 --depth_l1_weight_final 0 --csa --csa_storage dense --csa_max_band 5 --csa_pareto_gate loss --csa_probe_every 10 --csa_growth_end_iter 3267 --test_iterations 1900 3300 4700 6100 7000 --save_iterations 7000 --live_port 6010</pre>
+      <pre id="cli-text">python train.py -s data/N3V/sear_steak -m output/sear_steak --dynamic --backbone fastgs --fastgs_unstride_sh --fastgs_unstride_geometry --fastgs_stock_densify --batch_size 4 --eval -r 2 --iterations 7000 --sh_degree 3 --cache_images_uint8 --data_device cpu --t_init_fraction 0.035 --csa --csa_storage dense --csa_max_band 5 --csa_pareto_gate loss --csa_probe_every 10 --csa_growth_end_iter 3267 --test_iterations 1900 3300 4700 6100 7000 --save_iterations 7000 --live_port 6010</pre>
       <div class="cli-local">
         No run at hand?
         <button class="btn-pill" type="button" id="open-local">Open Local .npz / .ply</button>

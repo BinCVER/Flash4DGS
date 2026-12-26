@@ -7,7 +7,7 @@ reports a believable PSNR -- but its timestamps occupy the first sixth of
 extent go unused, and the model is not solving the problem a 50-frame
 baseline solves. Only the time axis reveals it.
 
-Run: python scripts/test_num_frames.py [scene_path]
+Run: python tests/test_num_frames.py [scene_path]
 """
 import json
 import os

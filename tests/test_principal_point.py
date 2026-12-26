@@ -1,7 +1,7 @@
 """Self-check: the off-centre projection matrix lands 3D points where the pinhole
 model K [R | t] puts them (index coordinates, i.e. COLMAP pixel - 0.5), for the
 full 3DGS chain world_view_transform^T . projection_matrix^T and ndc2Pix.
-Run: python scripts/test_principal_point.py
+Run: python tests/test_principal_point.py
 """
 import math
 import os

@@ -1,114 +1,160 @@
-"""N3DV (Neural 3D Video) -> Blender+time transforms, standalone.
+"""Convert LLFF poses_bounds.npy and N3DV frames into transforms_train.json and transforms_test.json."""
 
-Distills the pose logic of RT-4DGS scripts/n3v2blender.py (LLFF
-poses_bounds -> NGP-convention c2w, recentering, 4/avglen rescale,
-cam00 = test) without its COLMAP dense-initialization tail, which needs
-a COLMAP binary we do not have; the training pipeline initializes from
-random points exactly as it does for D-NeRF.
-
-Usage: python scripts/n3v_to_transforms.py data/N3V/cook_spinach
-Expects <path>/poses_bounds.npy and <path>/images/cam??_%04d.png.
-"""
 import argparse
 import glob
 import json
+import math
 import os
 
 import numpy as np
 
 
 def rotmat(a, b):
-    a, b = a / np.linalg.norm(a), b / np.linalg.norm(b)
-    v = np.cross(a, b)
-    c = np.dot(a, b)
-    s = np.linalg.norm(v)
-    kmat = np.array([[0, -v[2], v[1]], [v[2], 0, -v[0]], [-v[1], v[0], 0]])
-    return np.eye(3) + kmat + kmat.dot(kmat) * ((1 - c) / (s ** 2 + 1e-10))
+    """Return the (3, 3) float64 rotation matrix mapping 3-vector a onto 3-vector b."""
+    u = np.asarray(a, dtype=np.float64)
+    w = np.asarray(b, dtype=np.float64)
+    u = u / np.linalg.norm(u)
+    w = w / np.linalg.norm(w)
+    cross = np.cross(u, w)
+    dot = float(np.dot(u, w))
+    skew = np.array(
+        [
+            [0.0, -cross[2], cross[1]],
+            [cross[2], 0.0, -cross[0]],
+            [-cross[1], cross[0], 0.0],
+        ],
+        dtype=np.float64,
+    )
+    denom = float(np.dot(cross, cross)) + 1e-10
+    return np.eye(3, dtype=np.float64) + skew + (skew @ skew) * ((1.0 - dot) / denom)
 
 
 def closest_point_2_lines(oa, da, ob, db):
-    da = da / np.linalg.norm(da)
-    db = db / np.linalg.norm(db)
-    c = np.cross(da, db)
-    denom = np.linalg.norm(c) ** 2
-    t = ob - oa
-    ta = np.linalg.det([t, db, c]) / (denom + 1e-10)
-    tb = np.linalg.det([t, da, c]) / (denom + 1e-10)
-    if ta > 0:
-        ta = 0
-    if tb > 0:
-        tb = 0
-    return (oa + ta * da + ob + tb * db) * 0.5, denom
+    """Return (midpoint, weight) for the closest point between two backward half-lines."""
+    p1 = np.asarray(oa, dtype=np.float64)
+    p2 = np.asarray(ob, dtype=np.float64)
+    e1 = np.asarray(da, dtype=np.float64)
+    e2 = np.asarray(db, dtype=np.float64)
+    e1 = e1 / np.linalg.norm(e1)
+    e2 = e2 / np.linalg.norm(e2)
+    h = np.cross(e1, e2)
+    weight = float(np.dot(h, h))
+    delta = p2 - p1
+    denom = weight + 1e-10
+    lam1 = min(0.0, float(np.linalg.det(np.stack((delta, e2, h), axis=0))) / denom)
+    lam2 = min(0.0, float(np.linalg.det(np.stack((delta, e1, h), axis=0))) / denom)
+    midpoint = 0.5 * (p1 + lam1 * e1 + p2 + lam2 * e2)
+    return midpoint, weight
 
 
-def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument("path")
-    parser.add_argument("--fps", type=float, default=30.0)
+def _main():
+    parser = argparse.ArgumentParser(description="Convert N3DV LLFF poses_bounds.npy to transforms JSONs")
+    parser.add_argument("path", help="N3DV scene directory containing poses_bounds.npy and images/")
+    parser.add_argument("--fps", type=float, default=30.0, help="Frame rate used to convert frame indices to time")
     args = parser.parse_args()
 
-    images = sorted(
-        os.path.relpath(p, args.path).replace("\\", "/")
-        for p in glob.glob(os.path.join(args.path, "images", "cam*_*.png")))
-    cams = sorted(set(os.path.basename(im)[:5] for im in images))
+    scene_dir = args.path
+    pattern = os.path.join(scene_dir, "images", "cam*_*.png")
+    matched = glob.glob(pattern)
+    if not matched:
+        raise FileNotFoundError(f"no images matching {pattern}")
 
-    poses_bounds = np.load(os.path.join(args.path, "poses_bounds.npy"))
-    N = poses_bounds.shape[0]
-    assert N == len(cams), (N, len(cams))
-    print(f"[INFO] {len(images)} images, {N} cameras")
+    rel_paths = sorted(os.path.relpath(p, scene_dir).replace(os.sep, "/") for p in matched)
+    by_cam = {}
+    for rel in rel_paths:
+        cam_id = os.path.basename(rel)[:5]
+        by_cam.setdefault(cam_id, []).append(rel)
+    cam_ids = sorted(by_cam)
 
-    poses = poses_bounds[:, :15].reshape(-1, 3, 5)
-    H, W, fl = poses[0, :, -1]
+    pb_path = os.path.join(scene_dir, "poses_bounds.npy")
+    if not os.path.isfile(pb_path):
+        raise FileNotFoundError(f"missing poses_bounds.npy at {pb_path}")
+    pb = np.load(pb_path).astype(np.float64)
+    if pb.ndim != 2 or pb.shape[1] < 15:
+        raise ValueError(f"{pb_path}: expected 2D array with >= 15 columns, got shape {pb.shape}")
+    n_cams = int(pb.shape[0])
+    if n_cams != len(cam_ids):
+        raise ValueError(f"{pb_path}: row count {n_cams} does not match {len(cam_ids)} unique cameras")
+    print(f"[INFO] {len(rel_paths)} images, {n_cams} cameras")
 
-    # LLFF [down right back] -> [right up back] etc., as in n3v2blender.
-    poses = np.concatenate(
-        [poses[..., 1:2], poses[..., 0:1], -poses[..., 2:3], poses[..., 3:4]], -1)
-    last_row = np.tile(np.array([0, 0, 0, 1]), (len(poses), 1, 1))
-    poses = np.concatenate([poses, last_row], axis=1)
-    poses[:, 0:3, 1] *= -1
-    poses[:, 0:3, 2] *= -1
-    poses = poses[:, [1, 0, 2, 3], :]
-    poses[:, 2, :] *= -1
+    raw_poses = pb[:, :15].reshape(n_cams, 3, 5)
+    height = float(raw_poses[0, 0, 4])
+    width = float(raw_poses[0, 1, 4])
+    focal = float(raw_poses[0, 2, 4])
+    cx = float(math.floor(width / 2.0))
+    cy = float(math.floor(height / 2.0))
 
-    up = poses[:, 0:3, 1].sum(0)
+    poses = np.empty((n_cams, 4, 4), dtype=np.float64)
+    for i in range(n_cams):
+        mat = raw_poses[i, :, :4]
+        c2w = np.eye(4, dtype=np.float64)
+        c2w[:3, 0] = mat[:, 1]
+        c2w[:3, 1] = mat[:, 0]
+        c2w[:3, 2] = -mat[:, 2]
+        c2w[:3, 3] = mat[:, 3]
+        c2w[:3, 1:3] *= -1.0
+        c2w = c2w[[1, 0, 2, 3], :]
+        c2w[2, :] *= -1.0
+        poses[i] = c2w
+
+    up = poses[:, :3, 1].sum(axis=0)
     up = up / np.linalg.norm(up)
-    R = np.pad(rotmat(up, [0, 0, 1]), [0, 1])
-    R[-1, -1] = 1
-    poses = R @ poses
+    rot_up = np.eye(4, dtype=np.float64)
+    rot_up[:3, :3] = rotmat(up, np.array([0.0, 0.0, 1.0], dtype=np.float64))
+    poses = rot_up @ poses
 
-    totw, totp = 0.0, np.zeros(3)
-    for i in range(N):
-        mf = poses[i, :3, :]
-        for j in range(i + 1, N):
-            mg = poses[j, :3, :]
-            p, w = closest_point_2_lines(mf[:, 3], mf[:, 2], mg[:, 3], mg[:, 2])
-            if w > 0.01:
-                totp += p * w
-                totw += w
-    totp /= totw
-    poses[:, :3, 3] -= totp
-    avglen = np.linalg.norm(poses[:, :3, 3], axis=-1).mean()
-    poses[:, :3, 3] *= 4.0 / avglen
-    print(f"[INFO] H={H} W={W} fl={fl}, avg radius {avglen:.3f}")
+    total_weight = 0.0
+    total_pos = np.zeros(3, dtype=np.float64)
+    for i in range(n_cams):
+        for j in range(i + 1, n_cams):
+            pt, wt = closest_point_2_lines(
+                poses[i, :3, 3],
+                poses[i, :3, 2],
+                poses[j, :3, 3],
+                poses[j, :3, 2],
+            )
+            if wt > 0.01:
+                total_pos += pt * wt
+                total_weight += wt
+    if total_weight > 0.0:
+        poses[:, :3, 3] -= total_pos / total_weight
 
-    train_frames, test_frames = [], []
-    for i, cam in enumerate(cams):
-        frames = [{
-            "file_path": im.rsplit(".", 1)[0],
-            "transform_matrix": poses[i].tolist(),
-            "time": int(os.path.basename(im).rsplit(".", 1)[0][-4:]) / args.fps,
-        } for im in images if os.path.basename(im).startswith(cam)]
-        (test_frames if i == 0 else train_frames).extend(frames)
+    avg_radius = float(np.linalg.norm(poses[:, :3, 3], axis=-1).mean())
+    if avg_radius > 0.0:
+        poses[:, :3, 3] *= 4.0 / avg_radius
+    print(f"[INFO] H={height} W={width} fl={focal}, avg radius {avg_radius:.3f}")
 
-    base = {"w": W, "h": H, "fl_x": fl, "fl_y": fl,
-            "cx": W // 2, "cy": H // 2}
+    train_frames = []
+    test_frames = []
+    fps = float(args.fps)
+    for cam_idx, cam_id in enumerate(cam_ids):
+        mat_list = poses[cam_idx].tolist()
+        target = test_frames if cam_idx == 0 else train_frames
+        for rel in by_cam[cam_id]:
+            file_path = rel[:-4]
+            frame_idx = int(os.path.basename(file_path)[-4:])
+            target.append(
+                {
+                    "file_path": file_path,
+                    "transform_matrix": mat_list,
+                    "time": frame_idx / fps,
+                }
+            )
+
+    header = {
+        "w": width,
+        "h": height,
+        "fl_x": focal,
+        "fl_y": focal,
+        "cx": cx,
+        "cy": cy,
+    }
     for split, frames in (("train", train_frames), ("test", test_frames)):
-        out = dict(base, frames=frames)
-        out_path = os.path.join(args.path, f"transforms_{split}.json")
-        with open(out_path, "w") as f:
-            json.dump(out, f, indent=1)
+        out_path = os.path.join(scene_dir, f"transforms_{split}.json")
+        with open(out_path, "w", encoding="utf-8") as fh:
+            json.dump({**header, "frames": frames}, fh, indent=1)
         print(f"[INFO] wrote {out_path} ({len(frames)} frames)")
 
 
 if __name__ == "__main__":
-    main()
+    _main()

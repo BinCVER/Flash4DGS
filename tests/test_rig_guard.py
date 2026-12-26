@@ -17,7 +17,7 @@
 6. train.rig_cloud_start is the 0.1% quantile of the distance to the NEAREST camera (below 1500 points the nearest
    point decides, at 1500 the second), and train.rig_cameras gives the same cameras, labels and indices whatever
    order the views come in, also for names that do not end in the frame number.
-Run inside the lucid env:  python scripts/test_rig_guard.py
+Run: python tests/test_rig_guard.py
 """
 import math
 import os

@@ -2,7 +2,7 @@
 the Adam step of the temporal centres in frames, and that the earlier rule is left untouched wherever the option
 does not apply.
 
-Run: python scripts/test_t_step.py
+Run: python tests/test_t_step.py
 """
 import json
 import math

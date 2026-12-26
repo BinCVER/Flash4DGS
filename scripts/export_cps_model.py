@@ -28,10 +28,10 @@ import os
 import sys
 
 import numpy as np
-from plyfile import PlyData
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from utils.fourdsh import BAND_CHAIN_4D, UNIT_BAND, UNIT_RANGES  # noqa: E402
+from utils.ply_io import read_ply  # noqa: E402
 
 MB = lambda b: b / 1024 ** 2
 
@@ -51,11 +51,13 @@ def chain_for(rest_rows, is_4d):
 
 
 def load_ply(path):
-    el = PlyData.read(path).elements[0]
-    n = el.count
-    names = [p.name for p in el.properties]
+    """Load geometry and dense SH rest coefficients from a model PLY file."""
+    el = read_ply(path)
+    names = list(el.keys())
+    n = int(el["x"].shape[0])
 
     def cols(prefix, k):
+        """Stack numbered float32 PLY properties with the given prefix."""
         return np.stack([np.asarray(el[f"{prefix}{i}"], dtype=np.float32) for i in range(k)], axis=1)
 
     geom = {
@@ -129,6 +131,7 @@ def export_units(args, pc, ply, n, geom, rest, chain, levels):
 
 
 def main():
+    """Export a saved dense checkpoint to Compact Prefix Storage (.npz)."""
     ap = argparse.ArgumentParser()
     ap.add_argument("-m", "--model", required=True)
     ap.add_argument("--iteration", type=int, default=30000)

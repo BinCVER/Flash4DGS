@@ -1,16 +1,18 @@
-# Tested with Python 3.12, PyTorch 2.11 (CUDA 12.8), on an NVIDIA RTX 4090.
+# Core training and rendering dependencies
 torch>=2.4
-torchvision
 numpy
-plyfile
+pillow
+tqdm
+tensorboard
+pynvml
+
+# Evaluation and dataset preparation scripts
+lpips
 opencv-python
 scikit-image
-tqdm
-pillow
-lpips
-joblib
-pynvml
-imageio
-tensorboard
-# pycolmap is only needed by scripts/n3v_colmap_init.py (COLMAP initial cloud)
-pycolmap
+pycolmap  # only needed by scripts/n3v_colmap_init.py and scripts/prep_meetroom_undistort.py
+
+# Build dependency for: cd external/batch-rast && python setup.py build_ext --inplace
+setuptools
+
+# Required for training (imported by external/batch-rast/batch_step.py); install fused-ssim from its own repository (see README).

@@ -1,82 +1,69 @@
-#
-# Copyright (C) 2023, Inria
-# GRAPHDECO research group, https://team.inria.fr/graphdeco
-# All rights reserved.
-#
-# This software is free for non-commercial, research and evaluation use 
-# under the terms of the LICENSE.md file.
-#
-# For inquiries contact  george.drettakis@inria.fr
-#
+"""Point cloud record, camera view/projection matrices, FoV helper, and rotation quaternion."""
 
-import torch
 import math
-import numpy as np
 from typing import NamedTuple
 
+import numpy as np
+import torch
+
+
 class BasicPointCloud(NamedTuple):
-    points : np.array
-    colors : np.array
-    normals : np.array
+    """Initial point cloud with (N, 3) NumPy arrays for coordinates, RGB colors, and normals."""
 
-def geom_transform_points(points, transf_matrix):
-    P, _ = points.shape
-    ones = torch.ones(P, 1, dtype=points.dtype, device=points.device)
-    points_hom = torch.cat([points, ones], dim=1)
-    points_out = torch.matmul(points_hom, transf_matrix.unsqueeze(0))
+    points: np.ndarray
+    colors: np.ndarray
+    normals: np.ndarray
 
-    denom = points_out[..., 3:] + 0.0000001
-    return (points_out[..., :3] / denom).squeeze(dim=0)
 
-def getWorld2View(R, t):
-    Rt = np.zeros((4, 4))
-    Rt[:3, :3] = R.transpose()
-    Rt[:3, 3] = t
-    Rt[3, 3] = 1.0
-    return np.float32(Rt)
+def getWorld2View2(R, t, translate=None, scale=1.0):
+    """Build a (4, 4) float32 world-to-camera matrix from transposed rotation R and translation t."""
+    offset = np.zeros(3, dtype=np.float64) if translate is None else np.asarray(translate, dtype=np.float64)
+    w2c = np.eye(4, dtype=np.float64)
+    w2c[:3, :3] = np.asarray(R, dtype=np.float64).T
+    w2c[:3, 3] = np.asarray(t, dtype=np.float64)
 
-def getWorld2View2(R, t, translate=np.array([.0, .0, .0]), scale=1.0):
-    Rt = np.zeros((4, 4))
-    Rt[:3, :3] = R.transpose()
-    Rt[:3, 3] = t
-    Rt[3, 3] = 1.0
+    c2w = np.linalg.inv(w2c)
+    c2w[:3, 3] = (c2w[:3, 3] + offset) * float(scale)
+    return np.linalg.inv(c2w).astype(np.float32)
 
-    C2W = np.linalg.inv(Rt)
-    cam_center = C2W[:3, 3]
-    cam_center = (cam_center + translate) * scale
-    C2W[:3, 3] = cam_center
-    Rt = np.linalg.inv(C2W)
-    return np.float32(Rt)
 
 def getProjectionMatrix(znear, zfar, fovX, fovY, cx_ndc=0.0, cy_ndc=0.0):
-    """3DGS projection (camera looks down +z, NDC y down like image rows).
-    cx_ndc / cy_ndc: principal-point offset in NDC, 2*cx/W - 1 and 2*cy/H - 1
-    for a principal point (cx, cy) in COLMAP pixel coordinates; 0 = centred.
-    With the offset, ndc_x = (2 fx / W) x/z + cx_ndc, so the rasterizer's
-    ndc2Pix lands the mean at fx x/z + cx - 0.5 (index coordinates)."""
-    tanHalfFovY = math.tan((fovY / 2))
-    tanHalfFovX = math.tan((fovX / 2))
+    """Return a CPU (4, 4) float32 column-vector projection matrix with optional principal-point shift."""
+    proj = torch.zeros((4, 4), dtype=torch.float32)
+    proj[0, 0] = 1.0 / math.tan(0.5 * float(fovX))
+    proj[1, 1] = 1.0 / math.tan(0.5 * float(fovY))
+    proj[0, 2] = float(cx_ndc)
+    proj[1, 2] = float(cy_ndc)
+    span = float(zfar) - float(znear)
+    proj[2, 2] = float(zfar) / span
+    proj[2, 3] = -(float(zfar) * float(znear)) / span
+    proj[3, 2] = 1.0
+    return proj
 
-    top = tanHalfFovY * znear
-    bottom = -top
-    right = tanHalfFovX * znear
-    left = -right
-
-    P = torch.zeros(4, 4)
-
-    z_sign = 1.0
-
-    P[0, 0] = 2.0 * znear / (right - left)
-    P[1, 1] = 2.0 * znear / (top - bottom)
-    P[0, 2] = (right + left) / (right - left) + cx_ndc
-    P[1, 2] = (top + bottom) / (top - bottom) + cy_ndc
-    P[3, 2] = z_sign
-    P[2, 2] = z_sign * zfar / (zfar - znear)
-    P[2, 3] = -(zfar * znear) / (zfar - znear)
-    return P
-
-def fov2focal(fov, pixels):
-    return pixels / (2 * math.tan(fov / 2))
 
 def focal2fov(focal, pixels):
-    return 2*math.atan(pixels/(2*focal))
+    """Convert a pixel focal length and image dimension to field of view in radians."""
+    return float(2.0 * math.atan(float(pixels) / (2.0 * float(focal))))
+
+
+def rotmat2qvec(R):
+    """Convert a 3x3 world-to-camera rotation matrix to a unit COLMAP (w, x, y, z) float64 quaternion."""
+    m = np.asarray(R, dtype=np.float64)
+    m00, m01, m02 = m[0, 0], m[0, 1], m[0, 2]
+    m10, m11, m12 = m[1, 0], m[1, 1], m[1, 2]
+    m20, m21, m22 = m[2, 0], m[2, 1], m[2, 2]
+    sym = np.array(
+        [
+            [m00 - m11 - m22, m10 + m01, m20 + m02, m21 - m12],
+            [m10 + m01, m11 - m00 - m22, m21 + m12, m02 - m20],
+            [m20 + m02, m21 + m12, m22 - m00 - m11, m10 - m01],
+            [m21 - m12, m02 - m20, m10 - m01, m00 + m11 + m22],
+        ],
+        dtype=np.float64,
+    ) / 3.0
+    _, eigvecs = np.linalg.eigh(sym)
+    vec = eigvecs[:, -1]
+    q = np.array([vec[3], vec[0], vec[1], vec[2]], dtype=np.float64)
+    if q[0] < 0.0:
+        q = -q
+    return q

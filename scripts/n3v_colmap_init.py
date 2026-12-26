@@ -21,28 +21,17 @@ import tempfile
 
 import numpy as np
 import pycolmap
-from plyfile import PlyData, PlyElement
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from utils.graphics_utils import rotmat2qvec  # noqa: E402
+from utils.ply_io import read_ply, write_ply  # noqa: E402
 
 MAX_PTS = 300_000
 RADIUS_CLIP = 30.0  # scene is pose-normalized to radius ~4; clip far outliers
 
 
-def rotmat2qvec(R):
-    """COLMAP-convention quaternion (qw, qx, qy, qz) from rotation matrix."""
-    Rxx, Ryx, Rzx, Rxy, Ryy, Rzy, Rxz, Ryz, Rzz = R.flat
-    K = np.array([
-        [Rxx - Ryy - Rzz, 0, 0, 0],
-        [Ryx + Rxy, Ryy - Rxx - Rzz, 0, 0],
-        [Rzx + Rxz, Rzy + Ryz, Rzz - Rxx - Ryy, 0],
-        [Ryz - Rzy, Rzx - Rxz, Rxy - Ryx, Rxx + Ryy + Rzz]]) / 3.0
-    eigvals, eigvecs = np.linalg.eigh(K)
-    qvec = eigvecs[[3, 0, 1, 2], np.argmax(eigvals)]
-    if qvec[0] < 0:
-        qvec *= -1
-    return qvec
-
-
 def main():
+    """Triangulate (and optionally densely fuse) an initial COLMAP cloud into points3d.ply."""
     scene = sys.argv[1].rstrip("/\\")
     # --frame N triangulates frame N instead of the first one; --out PATH writes
     # the cloud there (no points3d.ply replacement), so several frames' clouds
@@ -119,7 +108,7 @@ def main():
         subprocess.run(["colmap", "stereo_fusion",
                         "--workspace_path", dense,
                         "--output_path", fused], check=True)
-        ply = PlyData.read(fused)["vertex"]
+        ply = read_ply(fused)
         pts = np.stack([ply["x"], ply["y"], ply["z"]], axis=1).astype(
             np.float64)
         rgb = np.stack([ply["red"], ply["green"], ply["blue"]],
@@ -143,14 +132,14 @@ def main():
     backup = os.path.join(scene, "points3d_random.ply")
     if OUT is None and os.path.exists(dst) and not os.path.exists(backup):
         shutil.move(dst, backup)
-    normals = np.zeros_like(pts)
-    elems = np.empty(len(pts), dtype=[
-        ("x", "f4"), ("y", "f4"), ("z", "f4"),
-        ("nx", "f4"), ("ny", "f4"), ("nz", "f4"),
-        ("red", "u1"), ("green", "u1"), ("blue", "u1")])
-    elems[:] = list(map(tuple, np.hstack(
-        [pts, normals, rgb]).tolist()))
-    PlyData([PlyElement.describe(elems, "vertex")]).write(dst)
+    normals = np.zeros_like(pts, dtype=np.float32)
+    pts_f32 = pts.astype(np.float32)
+    rgb_u8 = rgb.astype(np.uint8)
+    write_ply(dst, {
+        "x": pts_f32[:, 0], "y": pts_f32[:, 1], "z": pts_f32[:, 2],
+        "nx": normals[:, 0], "ny": normals[:, 1], "nz": normals[:, 2],
+        "red": rgb_u8[:, 0], "green": rgb_u8[:, 1], "blue": rgb_u8[:, 2],
+    })
     lo, hi = pts.min(0).round(2), pts.max(0).round(2)
     print(f"[colmap-init] wrote {dst}  bbox {lo}..{hi}")
     shutil.rmtree(work)
