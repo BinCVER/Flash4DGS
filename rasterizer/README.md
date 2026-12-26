@@ -130,4 +130,4 @@ Kernel faults (gradient overflow or tile-depth limit) are written asynchronously
 
 `LICENSE.InstantGS` (Apache-2.0) covers the adapted files from InstantGS (`https://github.com/jonggul2/InstantGS`, commit `e2a14b9`): all files in `csrc/common/` and all files in `csrc/rasterizer/` except `count.cu`.
 
-All other files in this folder were written for this project.
+All other files in this folder were written for this project and are under the repository's licence, also Apache-2.0.

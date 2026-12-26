@@ -234,7 +234,7 @@ Because verification-gated appearance growth conditions on current geometry and 
 
 ## License
 
-This repository stays under the Gaussian-Splatting Research License of release v1.0 (`LICENSE.md`). The rasterizer in `rasterizer/` is ours except for its blending core (tile binning, sorting, blending, and their backward pass), which is adapted from [InstantGS](https://github.com/jonggul2/InstantGS). The adapted files keep their Apache License 2.0 (`rasterizer/LICENSE.InstantGS`; they are listed in [`rasterizer/README.md`](rasterizer/README.md#origin-and-licences)).
+The code on this branch is released under the [Apache License 2.0](LICENSE). The rasterizer's blending core (tile binning, sorting, blending, and their backward pass) is adapted from [InstantGS](https://github.com/jonggul2/InstantGS), which is also under Apache-2.0; the adapted files are listed in [`rasterizer/README.md`](rasterizer/README.md#origin-and-licences). Release v1.0 (branch [`v1`](https://github.com/BinCVER/Flash4DGS/tree/v1)) stays under the Gaussian-Splatting Research License.
 
 We thank the authors of [3D Gaussian Splatting](https://github.com/graphdeco-inria/gaussian-splatting) (Inria / MPII), [4D Gaussian Splatting](https://github.com/fudan-zvg/4d-gaussian-splatting), and [FastGS](https://github.com/fastgs/FastGS), whose methods this work builds on, and of InstantGS.
 
