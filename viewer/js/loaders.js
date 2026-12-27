@@ -268,7 +268,7 @@ export function loadSplat(buffer) {
 
 // ---------------------------------------------------------------- local files
 
-/** What to open among [{ path, file }]: the newest scene and its name, its level map, and the camera rig. */
+/** What to open among [{ path, file }]: the newest scene and its name, its level map, the camera rig and the run's settings. */
 export function pickFiles(items) {
   const named = (pattern) => items.filter(({ path: at }) => pattern.test(at));
   const iteration = ({ path: at }) => Number(/iteration_(\d+)/.exec(at)?.[1] ?? 0);
@@ -282,6 +282,7 @@ export function pickFiles(items) {
     scene, name: inner.length ? folder : folder?.replace(/\.\w+$/, ''),
     levels: scene ? levelFiles.find(({ path: at }) => at.startsWith(beside)) : levelFiles[0],
     rig: named(/(^|\/)cameras\.json$/i)[0] ?? named(/\.json$/i)[0],
+    settings: [named(/(^|\/)cfg_args$/)[0], named(/(^|\/)backend_config\.json$/)[0]],
   };
 }
 
@@ -300,8 +301,11 @@ export async function loadLocal({ path, file }, levels, onProgress) {
  * Entries are grouped by exact pose, because names differ per dataset ("cam00_0000" is camera then frame,
  * Technicolor's "Birthday_undist_00151_10" is frame then camera). The camera's name is the part of the
  * image name that is constant within a group and differs between groups.
+ *
+ * With the cfg_args and backend_config.json beside it also `training`, how the training pictures were drawn: their focal
+ * length in pixels and the --tile_mult of the rasterizer.
  */
-export function parseCameras(text) {
+export function parseCameras(text, cfgArgs, backendConfig) {
   const entries = JSON.parse(text);
   if (!Array.isArray(entries) || !entries[0]?.rotation || !entries[0]?.position) throw new Error('Not a cameras.json file');
   const groups = new Map();
@@ -328,8 +332,21 @@ export function parseCameras(text) {
   let tests = cameras.findIndex((camera, k) => k > 0 && camera.name < cameras[k - 1].name);
   if (tests < 0) tests = 1;
   for (let k = 0; k < tests; k++) cameras[k].isTest = true;
-  return { cameras, frames: Math.max(...rigs.map((rig) => rig.frames)) };
+  return {
+    cameras, frames: Math.max(...rigs.map((rig) => rig.frames)),
+    ...(cfgArgs && backendConfig && { training: parseTraining(cfgArgs, backendConfig, cameras[0]) }),
+  };
 }
+
+function parseTraining(cfgArgs, backendConfig, { width, height, fovY }) {
+  const resolution = Number(/\bresolution=(-?\d+)/.exec(cfgArgs)?.[1] ?? 1);
+  const shrink = [1, 2, 4, 8].includes(resolution) ? resolution : resolution > 0 ? width / resolution : Math.max(1, width / 1600);
+  const factor = /"(?:tile|fastgs)_mult":\s*([\d.]+)/.exec(backendConfig)?.[1];         // some hosts answer with a web page instead
+  return { focal: trainingFocal(height / shrink, fovY), tileFactor: factor && Number(factor) };
+}
+
+/** Focal length in pixels of a picture `height` pixels high. */
+export const trainingFocal = (height, fovY) => height / (2 * Math.tan(fovY / 2));
 
 // ---------------------------------------------------------------- demo scene
 

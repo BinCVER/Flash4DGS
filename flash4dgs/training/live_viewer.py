@@ -422,6 +422,8 @@ class LiveViewerServer:
                 "snapshot_iter": 0,
                 "snapshot_bytes": len(npz_bytes),
                 "has_cameras": cam_bytes is not None,
+                "train_height": int(scene.getTrainCameras()[0].image_height),
+                "tile_mult": float(gaussians.fastgs_mult),
                 "history": self._history,
                 "events": self._events,
                 "planned_events": planned,
@@ -633,6 +635,7 @@ def _self_check():
         rot_4d = True
         csa_storage = "dense"
         get_max_sh_channels = 48
+        fastgs_mult = 0.5
 
         def __init__(self, levels):
             n = len(levels)
@@ -646,6 +649,9 @@ def _self_check():
             self._t = torch.linspace(0, 1, n).unsqueeze(1)
             self._scaling_t = torch.full((n, 1), -2.5)
             self._rotation_r = torch.tensor([[1.0, 0.0, 0.0, 0.0]] * n)
+
+    def scene_in(folder):
+        return SimpleNamespace(model_path=folder, getTrainCameras=lambda: [SimpleNamespace(image_height=1014)])
 
     def request(route, data=None):
         with urlopen(f"http://127.0.0.1:{server.port}/api/live/{route}", data=data, timeout=10) as reply:
@@ -681,11 +687,12 @@ def _self_check():
         log('{"iter": 570, "outcome": "commit", "target_band": 1, "promoted_now": 99}\n')  # left by an earlier run
         driver = SimpleNamespace(allocator=SimpleNamespace(version=0))
         model = _Dummy4D([0] * 12)
-        server.configure_scene(SimpleNamespace(model_path=folder), model, 7000, sh_driver=driver)
+        server.configure_scene(scene_in(folder), model, 7000, sh_driver=driver)
         status = step(1)
         state = status["csa_state"]
         assert state["enabled"] and state["next_event_iter"] == 570 == status["planned_events"][0]
         assert state["audits_run"] == 0 and status["events"] == []
+        assert (status["train_height"], status["tile_mult"]) == (1014, 0.5)
 
         accepted = []
         for done, (at, band, outcome) in enumerate(audits):
@@ -721,7 +728,7 @@ def _self_check():
     with tempfile.TemporaryDirectory() as folder:
         driver = None
         model = _Dummy4D([0, 0, 0, 1, 1, 2])
-        server.configure_scene(SimpleNamespace(model_path=folder), model, 7000)
+        server.configure_scene(scene_in(folder), model, 7000)
         step(1)
         model.csa_levels[3] = 2
         request("request_snapshot", b"")

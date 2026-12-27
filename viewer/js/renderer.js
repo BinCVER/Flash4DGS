@@ -2,7 +2,7 @@
 // overlays (ground grid, line segments, wipe divider). The GLSL mirrors fourd-math.js.
 
 import {
-  FOOTPRINT_SIGMA, FRUSTUM_SLACK, MARGINAL_CUTOFF, MAX_ALPHA, MIN_ALPHA, NEAR_Z, PIXEL_VARIANCE,
+  FRUSTUM_SLACK, MARGINAL_CUTOFF, MAX_ALPHA, MIN_ALPHA, NEAR_Z, PIXEL_VARIANCE,
   SH_C0, SH_C1, SH_C2, SH_C3,
 } from './fourd-math.js';
 
@@ -24,6 +24,9 @@ const GEOMETRY_TEXELS = 5;                 // RGBA32UI texels per Gaussian, pack
 const GEOMETRY_PER_ROW = Math.floor(TEXTURE_WIDTH / GEOMETRY_TEXELS);
 const QUADS_PER_INSTANCE = 128;
 const RING_SIGMA = 2;
+const PIXEL_FOOTPRINT = 1 / 12;             // variance of a pixel's own area
+const TILE_SIZE = 16;                       // of the CUDA rasterizer, in pixels of the training pictures
+const TILE_FACTOR = 0.5;                    // its --tile_mult for a 4D scene that does not say
 
 const float = (v) => (Number.isInteger(v) ? v.toFixed(1) : String(v));
 const colorTable = (colors) => `vec3[](${colors.map((hex) => `vec3(${parseColor(hex).map(float)})`)})`;
@@ -39,12 +42,14 @@ uniform sampler2D uRows;
 uniform mat3 uW2C;
 uniform vec3 uEye;
 uniform vec2 uViewport, uDepthRange;
-uniform float uFocal, uTime, uScale, uOpacityGain, uOpacityMin, uResidualGain, uVelocityRange;
+uniform float uFocal, uTime, uScale, uOpacityGain, uOpacityMin, uResidualGain, uVelocityRange, uTrainScale, uTileFactor;
 uniform int uDrawn, uMode, uCap;
 
 out vec2 vOffset;                          // quad position in standard deviations
 flat out vec4 vColor;                      // rgb, opacity at time t
 flat out vec2 vSigma;                      // pixels per standard deviation along the quad axes
+flat out vec2 vAxis;                       // direction of the first one, y down
+flat out float vCore;                      // squared radius drawn in full, in standard deviations
 
 const vec3 LEVEL_COLORS[6] = ${colorTable(LEVEL_COLORS)};
 const vec3 RAMP[8] = ${colorTable(RAMP)};
@@ -120,21 +125,27 @@ void main() {
   vec3 v = uFocal / p.z * uScale * (W[1] - slope.y * W[2]);
   mat3 cov = mat3(covA.xyz, covA.y, covA.w, covB.x, covA.z, covB.xy);
   vec3 covU = cov * u, covV = cov * v;
-  float a = dot(u, covU) + ${float(PIXEL_VARIANCE)}, b = dot(v, covU), c = dot(v, covV) + ${float(PIXEL_VARIANCE)};
+  // The low-pass of training is a pixel's own area and a blur on top. Pixels of a finer canvas are smaller, but that blur
+  // has to keep its size in the scene, or splats turn too thin.
+  float lowPass = ${float(PIXEL_FOOTPRINT)} + ${float(PIXEL_VARIANCE - PIXEL_FOOTPRINT)} * max(1.0, uTrainScale * uTrainScale);
+  float a = dot(u, covU) + lowPass, b = dot(v, covU), c = dot(v, covV) + lowPass;
 
   float half_ = 0.5 * (a - c), radius = length(vec2(half_, b));
-  vec2 sigma = sqrt(vec2(0.5 * (a + c) + radius, max(0.5 * (a + c) - radius, ${float(PIXEL_VARIANCE)})));
+  vec2 sigma = sqrt(vec2(0.5 * (a + c) + radius, max(0.5 * (a + c) - radius, lowPass)));
   vec2 axis = half_ >= 0.0 ? vec2(half_ + radius, b) : vec2(b, radius - half_);
   axis = radius > 0.0 ? normalize(axis) : vec2(1.0, 0.0);
 
   bool rings = uMode == ${MODES.indexOf('rings')};
-  // Fragments beyond the 1/255 contour are discarded, so the quad stops there when that is under 3 sigma.
-  vec2 extent = rings ? ${float(RING_SIGMA)} + 1.5 / sigma : vec2(min(${float(FOOTPRINT_SIGMA)}, sqrt(2.0 * log(255.0 * opacity))));
+  // Fragments beyond the 1/255 contour are discarded, so the quad stops there.
+  float contour = 2.0 * log(255.0 * opacity);
+  vec2 extent = rings ? ${float(RING_SIGMA)} + 1.5 / sigma : vec2(sqrt(contour));
   vec2 center = uFocal * p.xy / p.z;
   if (any(greaterThan(abs(center), 0.5 * uViewport + length(extent * sigma)))) return;
 
   vOffset = extent * vec2((gl_VertexID & 1) * 2 - 1, (gl_VertexID & 2) - 1);
   vSigma = sigma;
+  vAxis = axis;
+  vCore = uTileFactor * contour;
   vec2 pixel = center + vOffset.x * sigma.x * axis + vOffset.y * sigma.y * vec2(-axis.y, axis.x);
   gl_Position = vec4(pixel / (0.5 * uViewport) * vec2(1.0, -1.0), 0.0, 1.0);
 
@@ -163,7 +174,9 @@ const SPLAT_FRAGMENT = `#version 300 es
 precision highp float;
 in vec2 vOffset;
 flat in vec4 vColor;
-flat in vec2 vSigma;
+flat in vec2 vSigma, vAxis;
+flat in float vCore;
+uniform float uTrainScale;
 out vec4 fragColor;
 
 void main() {
@@ -175,7 +188,17 @@ void main() {
   float fill = r < ${float(RING_SIGMA)} ? 0.05 : 0.0;
   float alpha = max(max(0.8 * ring, core), fill) * sqrt(vColor.a);
 #else
-  float alpha = min(${float(MAX_ALPHA)}, vColor.a * exp(-0.5 * dot(vOffset, vOffset)));
+  float q = dot(vOffset, vOffset);
+  float alpha = min(${float(MAX_ALPHA)}, vColor.a * exp(-0.5 * q));
+  // The CUDA rasterizer draws a splat only in the tiles that its ellipse, shrunk by --tile_mult, touches, and training
+  // relies on it. Such tiles would show as blocks in a free view, so alpha fades over the size of a tile instead, about
+  // as often as a tile at a random place would reach this pixel.
+  if (q > vCore) {
+    float r = sqrt(q);
+    vec2 slope = vOffset / (vSigma * r);
+    slope = slope.x * vAxis + slope.y * vec2(-vAxis.y, vAxis.x);                   // of r, per pixel
+    alpha *= 1.0 - smoothstep(0.0, ${float(TILE_SIZE)} * uTrainScale * (abs(slope.x) + abs(slope.y)), r - sqrt(vCore));
+  }
 #endif
   if (alpha < ${float(MIN_ALPHA)}) discard;
   fragColor = vec4(vColor.rgb * alpha, alpha);
@@ -385,6 +408,7 @@ export class Renderer {
   /** Uploads a scene. One that exceeds the texture limit is refused before the current one is touched. */
   setModel(model) {
     const gl = this.gl;
+    this.tileFactor = model.is4D ? TILE_FACTOR : 1;
     const rowTexels = model.sh.length / 3;
     const rowsHeight = Math.ceil(rowTexels / TEXTURE_WIDTH), geometryHeight = Math.ceil(model.count / GEOMETRY_PER_ROW);
     const limit = gl.getParameter(gl.MAX_TEXTURE_SIZE);
@@ -459,9 +483,11 @@ export class Renderer {
    *   display     { scale, opacityGain, opacityMin, residualGain, velocityRange, depthRange }
    *   background  rgb      grid  { up, axisA, axisB, height, spacing } or null
    *   segments    Segments or null                        pixelRatio  device pixels per CSS pixel
+   *   training    { focal, tileFactor } of the training pictures, as far as known
    */
-  render({ view, time, panes, display, background, grid, segments, pixelRatio }) {
+  render({ view, time, panes, display, background, grid, segments, pixelRatio, training }) {
     const gl = this.gl;
+    const { focal = view.focal, tileFactor = this.tileFactor } = training ?? {};
     gl.viewport(0, 0, view.width, view.height);
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.accumulation);
     gl.clearColor(0, 0, 0, 0);
@@ -498,6 +524,8 @@ export class Renderer {
       gl.uniform1i(u.uMode, MODES.indexOf(mode));
       gl.uniform1i(u.uCap, cap);
       gl.uniform1f(u.uTime, time);
+      gl.uniform1f(u.uTrainScale, view.focal / focal);
+      gl.uniform1f(u.uTileFactor, tileFactor);
       gl.uniform1f(u.uScale, display.scale);
       gl.uniform1f(u.uOpacityGain, display.opacityGain);
       gl.uniform1f(u.uOpacityMin, display.opacityMin);

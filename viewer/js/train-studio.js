@@ -2,7 +2,7 @@
 // Reuses the core Flash4DGS viewer ES modules (fourd-math, loaders, renderer, camera, gizmo, timeline, sort-worker).
 
 import { BAND_CHAIN_4D, BAND_NAMES, aliveCurve, capacityStats } from './fourd-math.js';
-import { fetchBytes, loadLocal, loadNpz, parseCameras, pickFiles } from './loaders.js';
+import { fetchBytes, loadLocal, loadNpz, parseCameras, pickFiles, trainingFocal } from './loaders.js';
 import { LEVEL_COLORS, MODES, Renderer, Segments, parseColor } from './renderer.js';
 import { CameraController, framingPose, groundHeight, guessUp, rigPose, rigUp, sceneBounds } from './camera.js';
 import { AxisGizmo } from './gizmo.js';
@@ -119,6 +119,7 @@ function frame(now) {
     grid: state.grid ? state.scene.grid : null,
     segments: state.frustums ? buildFrustums() : null,
     pixelRatio: ratio,
+    training: state.scene.training,
   });
 
   timeline.draw(state.time);
@@ -148,7 +149,7 @@ function setPlaying(on) {
 }
 
 /** Puts a model on screen. A newer snapshot of the same `source` leaves the camera, the time and the frame alone. */
-function installScene({ model, cameras = [], frames = 300, source, label }) {
+function installScene({ model, cameras = [], training, frames = 300, source, label }) {
   const sameScene = state.scene?.source === source;
 
   renderer.setModel(model);
@@ -173,7 +174,7 @@ function installScene({ model, cameras = [], frames = 300, source, label }) {
 
   const stats = capacityStats(model);
   state.scene = {
-    id: ++sceneId, source, model, stats, cameras, bounds, grid, frustumDepth,
+    id: ++sceneId, source, model, stats, cameras, training, bounds, grid, frustumDepth,
     frames: frames > 1 ? frames : 300,
     velocityRange: speeds[Math.floor(speeds.length * 0.98)] || 1,
   };
@@ -602,6 +603,7 @@ async function fetchSnapshot(info) {
     if (!live.rig && info.has_cameras) {
       const bytes = await fetchBytes(`${live.url}/api/live/cameras.json`, { signal });
       live.rig = parseCameras(new TextDecoder().decode(bytes));
+      if (info.train_height) live.rig.training = { focal: trainingFocal(info.train_height, live.rig.cameras[0].fovY), tileFactor: info.tile_mult };
     }
     const bytes = await fetchBytes(`${live.url}/api/live/snapshot.npz?v=${info.snapshot_version}`, { signal, expectedBytes: info.snapshot_bytes });
     const model = await loadNpz(bytes);
@@ -662,7 +664,7 @@ $('copy-cli').addEventListener('click', async () => {
 $('standby-connect').addEventListener('click', () => connect());
 for (const id of ['open-local', 'standby-open']) $(id).addEventListener('click', () => $('local-files').click());
 $('local-files').addEventListener('change', async ({ target }) => {
-  const { scene, levels, rig } = pickFiles([...target.files].map((file) => ({ path: file.name, file })));
+  const { scene, levels, rig, settings } = pickFiles([...target.files].map((file) => ({ path: file.name, file })));
   target.value = '';
   if (!scene) {
     toast('No .npz, .ply or .splat among those files.');
@@ -672,9 +674,9 @@ $('local-files').addEventListener('change', async ({ target }) => {
   setBadge('training', 'Opening…');
   try {
     const model = await loadLocal(scene, levels, (done, total) => setBadge('training', `Opening · ${percent(done / total)}`));
-    const { cameras, frames } = rig ? parseCameras(await rig.file.text()) : {};
+    const { cameras, training, frames } = rig ? parseCameras(...await Promise.all([rig, ...settings].map((item) => item?.file.text()))) : {};
     if (live.active) return;                               // connected in the meantime
-    installScene({ model, cameras, frames, source: scene.file, label: 'local file' });
+    installScene({ model, cameras, training, frames, source: scene.file, label: 'local file' });
     const { perLevel, active } = state.scene.stats;
     live.info = { ...NO_RUN, state: 'local', num_gaussians: model.count, levels: perLevel, active_ratio: active };
     $('scene-heading').textContent = scene.path;
