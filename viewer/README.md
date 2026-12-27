@@ -41,6 +41,7 @@ The studio opens with the released `sear_steak` checkpoint (47 MB). From there:
 | `prefix_levels.npy` | Level map of a dense PLY, dropped with it or after it. Without one, a Gaussian's level is the lowest that covers its last non-zero row |
 | `.splat` | Static splats with DC colour |
 | `cameras.json` | Capture rig, dropped with a scene or after it |
+| `cfg_args`, `backend_config.json` | Settings that `train.py` writes beside `cameras.json`: the size of the training pictures and the tile factor. A folder brings them along |
 
 ## Features
 
@@ -99,13 +100,19 @@ the rasterizer's equations. It checks the baked covariance, drift and temporal v
 slice and projection of 100 Gaussians across all levels at three times, with a tolerance of 1e-5. It also
 checks the camera rig, the framing of its sensors, the choice among local files and the syntax of every module.
 
-The rendered image was compared with the CUDA rasterizer on `sear_steak`, `cam00`, 1352 × 1014:
+The rendered image was compared with the CUDA rasterizer and with the photos of a held-out camera, at the size of the
+training pictures (models trained with this code, PSNR in dB, mean of three frames):
 
-| Frame | WebGL vs CUDA | WebGL vs ground truth | CUDA vs ground truth |
+| Scene | WebGL vs CUDA | WebGL vs photo | CUDA vs photo |
 |---|---|---|---|
-| 0 | 57.94 dB | 34.08 dB | 34.09 dB |
-| 111 | 58.03 dB | 33.39 dB | 33.40 dB |
-| 254 | 58.01 dB | 33.37 dB | 33.38 dB |
+| `sear_steak` | 54.04 | 34.38 | 34.37 |
+| `cut_roasted_beef` | 53.58 | 33.97 | 33.96 |
+| `coffee_martini` | 52.10 | 28.58 | 28.56 |
+| `discussion` | 52.65 | 31.87 | 31.86 |
+
+The two differ on purpose. The rasterizer cuts splats off at the borders of 16 × 16 tiles (`--tile_mult`), which would
+show as blocks in a free view, so the viewer lets them fade out over the same distance. On a canvas finer than the
+training pictures it also widens the low-pass, or thin splats would break up.
 
 ## Limits
 

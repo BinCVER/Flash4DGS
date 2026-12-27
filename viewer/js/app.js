@@ -1,7 +1,7 @@
 // Flash4DGS 4D studio: state, scene input, the frame loop and the interface around the viewport.
 
 import { aliveCurve, eigenSymmetric3, pickSplat, sliceAt } from './fourd-math.js';
-import { fetchBytes, loadLocal, loadNpz, loadPly, loadSplat, parseCameras, parseLevels, pickFiles } from './loaders.js';
+import { fetchBytes, loadLocal, loadNpz, loadPly, loadSplat, parseCameras, parseLevels, pickFiles, trainingFocal } from './loaders.js';
 import { LEVEL_COLORS, MODES, RAMP, Renderer, SUPPORT_RANGE, Segments, parseColor } from './renderer.js';
 import {
   CameraController, CameraPath, download, framingPose, groundHeight, guessUp, recordWebm, rigPose, rigUp, savePng, sceneBounds,
@@ -63,7 +63,7 @@ const megabytes = (bytes) => (bytes / 2 ** 20).toFixed(1);
 const clipFrames = (listed) => (listed > 1 ? listed : DEFAULT_FRAMES);
 
 const state = {
-  scene: null,                                   // once open: { name, model, cameras, frames, preset, up, radius, center, grid, velocityRange }
+  scene: null,                                   // once open: { name, model, cameras, training, frames, preset, up, radius, center, grid, velocityRange }
   variant: 'flash4dgs',
   time: 0, playing: false, direction: 1, pingpong: false, speed: 1,
   main: { ...FULL }, reference: { mode: 'rgb', cap: 0 }, compare: false, wipe: 0.5,
@@ -192,6 +192,7 @@ function draw(clean) {
     grid: !clean && state.layers.grid ? scene?.grid : null,
     segments: clean || !scene ? null : helpers(),
     pixelRatio: ratio,
+    training: scene?.training,
   });
 }
 
@@ -251,7 +252,7 @@ function drawInterface(running) {
 
 let sceneCounter = 0, sceneSource = null;                  // the last PLY blob, so a level map can follow it
 
-function openScene({ name, model, cameras = [], frames, preset = null, keepView = false, meta = null }) {
+function openScene({ name, model, cameras = [], training, frames, preset = null, keepView = false, meta = null }) {
   const prev = state.scene;
   const sameScene = keepView || Boolean(preset && prev?.preset && prev.preset.folder === preset.folder && prev.preset.scene === preset.scene);
   const kept = sameScene && prev && {
@@ -260,7 +261,7 @@ function openScene({ name, model, cameras = [], frames, preset = null, keepView 
 
   renderer.setModel(model);
   if (state.recording) finishRecording();
-  state.scene = { id: ++sceneCounter, name, model, cameras, frames: clipFrames(frames), preset };
+  state.scene = { id: ++sceneCounter, name, model, cameras, training, frames: clipFrames(frames), preset };
   const copy = Object.fromEntries(['xyz', 'drift', 'covT', 'tMean', 'levels'].map((key) => [key, model[key].slice()]));
   sorter.postMessage({ model: copy }, Object.values(copy).map((array) => array.buffer));
   sort.recycled = null;
@@ -440,14 +441,16 @@ async function withProgress(name, load, label = name) {
   }
 }
 
-/** Streams a checkpoint and its cameras.json; missing cameras only cost the rig. */
+/** Streams a checkpoint, its cameras.json and the settings beside that; missing cameras only cost the rig. */
 function openRemote(name, url, camerasUrl, expectedBytes, preset = null) {
   if (live.active) disconnectLive();
   const label = preset ? `${name} · ${VARIANTS[preset.variant].label}` : name;
   return withProgress(name, async ({ signal, onProgress, preparing }) => {
+    const read = async (path) => new TextDecoder().decode(await fetchBytes(path, { signal }));
+    const setting = (file) => read(camerasUrl.replace(/[^/]*$/, file)).catch(() => null);
     const [bytes, rig] = await Promise.all([
       fetchBytes(url, { signal, onProgress, expectedBytes }),
-      camerasUrl && fetchBytes(camerasUrl, { signal }).then((text) => parseCameras(new TextDecoder().decode(text))).catch((error) => {
+      camerasUrl && Promise.all([read(camerasUrl), setting('cfg_args'), setting('backend_config.json')]).then((texts) => parseCameras(...texts)).catch((error) => {
         if (!signal.aborted) toast(`Opened without cameras: ${error.message}`, true);
       }),
     ]);
@@ -504,8 +507,8 @@ function setVariant(variant) {
 /** Opens whatever a drop or the file picker delivered: [{ path, file }]. */
 async function openFiles(items) {
   if (live.active) disconnectLive();
-  const { scene, name: sceneName, levels, rig } = pickFiles(items);
-  const readRig = async () => parseCameras(await rig.file.text());
+  const { scene, name: sceneName, levels, rig, settings } = pickFiles(items);
+  const readRig = async () => parseCameras(...await Promise.all([rig, ...settings].map((item) => item?.file.text())));
   if (scene) {
     await withProgress(sceneName, async ({ onProgress, preparing }) => {
       await preparing();
@@ -513,14 +516,14 @@ async function openFiles(items) {
       return { model: await loadLocal(scene, levels, onProgress), ...(rig && await readRig()) };
     });
   } else if (levels && sceneSource) {
-    const { name = 'point_cloud', cameras, frames } = state.scene ?? {};
+    const { name = 'point_cloud', cameras, training, frames } = state.scene ?? {};
     await withProgress(name, async ({ onProgress }) => ({
-      model: await loadPly(sceneSource, parseLevels(await levels.file.arrayBuffer()), onProgress), cameras, frames,
+      model: await loadPly(sceneSource, parseLevels(await levels.file.arrayBuffer()), onProgress), cameras, training, frames,
     }));
   } else if (rig && state.scene) {
     try {
-      const { cameras, frames } = await readRig();
-      state.scene.cameras = cameras;
+      const { cameras, training, frames } = await readRig();
+      Object.assign(state.scene, { cameras, training });
       state.scene.frames = timeline.frames = clipFrames(frames);
       arrangeScene();
     } catch (error) {
@@ -551,7 +554,7 @@ async function droppedFiles(transfer) {
 const live = {
   url: '', active: false, paused: false, timer: null, fetching: false,
   statusCtrl: null, snapCtrl: null,
-  version: -1, shown: '', hasRig: false, cameras: [], frames: DEFAULT_FRAMES, errors: 0,
+  version: -1, shown: '', hasRig: false, cameras: [], training: null, frames: DEFAULT_FRAMES, errors: 0,
 };
 
 function formatDuration(sec) {
@@ -579,7 +582,7 @@ function connectLive(rawUrl = $('live-url').value) {
   disconnectLive('Connecting…');
   $('live-url').value = url;
   $('live-details').open = true;
-  Object.assign(live, { url, active: true, paused: false, version: -1, shown: '', hasRig: false, cameras: [], frames: DEFAULT_FRAMES, errors: 0 });
+  Object.assign(live, { url, active: true, paused: false, version: -1, shown: '', hasRig: false, cameras: [], training: null, frames: DEFAULT_FRAMES, errors: 0 });
   $('live-connect').textContent = 'Disconnect';
   $('live-pause').setAttribute('aria-pressed', false);
   $('live-pause').textContent = 'Pause sync';
@@ -643,6 +646,7 @@ async function pollLive() {
             const camBytes = await fetchBytes(`${live.url}/api/live/cameras.json`, { signal: snapCtrl.signal });
             const parsed = parseCameras(new TextDecoder().decode(camBytes));
             live.cameras = parsed.cameras;
+            live.training = info.train_height && { focal: trainingFocal(info.train_height, live.cameras[0].fovY), tileFactor: info.tile_mult };
             live.frames = parsed.frames;
             live.hasRig = true;
           }
@@ -658,6 +662,7 @@ async function pollLive() {
               name,
               model,
               cameras: live.cameras,
+              training: live.training,
               frames: live.frames,
               keepView,
               meta: `${model.count.toLocaleString('en-US')} Gaussians · Iter ${(info.snapshot_iter || info.iteration).toLocaleString('en-US')}`,

@@ -194,6 +194,15 @@ check('cam00: free orbit starts from the field of view on screen',
   controller.pose.aspect === Infinity && Math.abs(controller.view(1200, 600).focal / locked - 1) < 1e-12, `focal ${locked.toFixed(1)} px`);
 const picked = pickFiles([3000, 7000].flatMap((it) => ['point_cloud.ply', 'csa_levels.npy'].map((name) => ({ path: `run/point_cloud/iteration_${it}/${name}` }))));
 check('local files: the newest iteration with its own level map', picked.scene.path.includes('_7000/') && picked.levels.path.includes('_7000/'), picked.scene.path);
+const run = pickFiles(['backend_config.json', 'cameras.json', 'cfg_args', 'point_cloud/iteration_7000/cps_export.npz'].map((name) => ({ path: `run/${name}` })));
+check('local files: the cameras and the settings of a run',
+  [run.rig, ...run.settings].map((item) => item?.path).join() === 'run/cameras.json,run/cfg_args,run/backend_config.json', run.scene.path);
+const { training } = parseCameras(rigText, 'Namespace(resolution=2, sh_degree=3)', '{"fastgs_mult": 0.5, "tile_mult": 0.25}');
+const unknown = parseCameras(rigText, '<html>', '<html>').training;
+const photoFocal = cam00.height / (2 * Math.tan(cam00.fovY / 2));
+check('training pictures: size and tile factor from the settings',
+  Math.abs(training.focal * 2 / photoFocal - 1) < 1e-12 && training.tileFactor === 0.5
+  && Math.abs(unknown.focal / photoFocal - 1) < 1e-12 && unknown.tileFactor === undefined, `focal ${training.focal.toFixed(1)} px`);
 
 // ---------------------------------------------------------------- demo scene and syntax
 
