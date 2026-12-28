@@ -43,8 +43,9 @@ Flash4DGS turns multi-view video into a 4D Gaussian scene that you can replay fr
 
 ## Updates
 
+- **2026-12-28** – Updated [arXiv paper](https://arxiv.org/abs/2612.30011) and [project page](https://bincver.github.io/Flash4DGS/) with the factorized 4D slicing formulation and updated training and rendering benchmarks.
 - **2026-12-27** – New README with a viewer guide. The data section now asks for the dense COLMAP point cloud (`--dense`), which all published Neural 3D Video, Technicolor and VRU results use.
-- **2026-12-26** – New CUDA rasterizer and faster training code. A Neural 3D Video scene trains in 83 s instead of 365 s and renders 1.7× faster on one RTX 4090, at the same quality. The code is now under the Apache-2.0 license. The code used for the paper stays on the branch [`v1`](https://github.com/BinCVER/Flash4DGS/tree/v1).
+- **2026-12-26** – New CUDA rasterizer and faster training code. A Neural 3D Video scene trains in 83 s instead of 365 s and renders 1.7× faster on one RTX 4090, at the same quality. The code is now under the Apache-2.0 license. The initial release stays on the branch [`v1`](https://github.com/BinCVER/Flash4DGS/tree/v1).
 - **2026-12-22** – Browser viewer: play trained models, or watch a scene while it trains. The Uniform 4DSH baseline models are on Hugging Face.
 - **2026-12-21** – Pretrained models of all 16 scenes released.
 - **2026-12-18** – Paper, code and [project page](https://bincver.github.io/Flash4DGS/) released.
