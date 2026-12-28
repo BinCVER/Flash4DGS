@@ -102,9 +102,9 @@
       baseSrc: "assets/video/split/coffee_martini_uniform.mp4",
       oursSrc: "assets/video/split/coffee_martini_ours.mp4",
       chipLeft: "Uniform 4DSH (7k) · 369 FPS · 370 MB",
-      chipRight: "Flash4DGS (7k) · 1,671 FPS · 81 MB",
-      kpiFps: "4.5×",
-      kpiFpsSub: "1,671 vs. 369 FPS",
+      chipRight: "Flash4DGS (7k) · 3,022 FPS · 81 MB",
+      kpiFps: "8.2×",
+      kpiFpsSub: "3,022 vs. 369 FPS",
       kpiSize: "4.6×",
       kpiSizeSub: "81 vs. 370 MB",
       note: "Sharp specular reflections on glass bottles and liquid surfaces without view-specific color streaking, activating only 7.0% of non-DC rows."
@@ -116,9 +116,9 @@
       baseSrc: "assets/video/split/flame_salmon_uniform.mp4",
       oursSrc: "assets/video/split/flame_salmon_ours.mp4",
       chipLeft: "Uniform 4DSH (7k) · 367 FPS · 381 MB",
-      chipRight: "Flash4DGS (7k) · 1,692 FPS · 90 MB",
-      kpiFps: "4.6×",
-      kpiFpsSub: "1,692 vs. 367 FPS",
+      chipRight: "Flash4DGS (7k) · 2,980 FPS · 90 MB",
+      kpiFps: "8.1×",
+      kpiFpsSub: "2,980 vs. 367 FPS",
       kpiSize: "4.2×",
       kpiSizeSub: "90 vs. 381 MB",
       note: "Keeps background window mullions sharp and the dynamic torch flame whole without view-specific overfitting, activating only 7.3% of non-DC rows."
@@ -130,9 +130,9 @@
       baseSrc: "assets/video/split/Theater_uniform.mp4",
       oursSrc: "assets/video/split/Theater_ours.mp4",
       chipLeft: "Uniform 4DSH (15k) · 254 FPS",
-      chipRight: "Flash4DGS (20k) · 892 FPS",
-      kpiFps: "3.5×",
-      kpiFpsSub: "892 vs. 254 FPS",
+      chipRight: "Flash4DGS (20k) · 1,723 FPS",
+      kpiFps: "6.8×",
+      kpiFpsSub: "1,723 vs. 254 FPS",
       kpiSize: "+1.20 dB",
       kpiSizeSub: "33.16 vs. 31.96 dB",
       note: "Preserves distinct puppet teeth and crisp high-contrast edges across fast motion where Uniform 4DSH and prior baselines blur moving boundaries."
@@ -144,12 +144,12 @@
       baseSrc: "assets/video/split/trimming_uniform.mp4",
       oursSrc: "assets/video/split/trimming_ours.mp4",
       chipLeft: "Uniform 4DSH (7k) · 558 FPS · 203 MB",
-      chipRight: "Flash4DGS (7k) · 2,469 FPS · 36 MB",
-      kpiFps: "4.4×",
-      kpiFpsSub: "2,469 vs. 558 FPS",
+      chipRight: "Flash4DGS (7k) · 5,227 FPS · 36 MB",
+      kpiFps: "9.4×",
+      kpiFpsSub: "5,227 vs. 558 FPS",
       kpiSize: "5.6×",
       kpiSizeSub: "36 vs. 203 MB",
-      note: "Transfers the 7k N3DV allocator recipe unchanged to MeetRoom, reaching 2,469 FPS and 36 MB with sharper moving hands and shears."
+      note: "Transfers the 7k N3DV allocator recipe unchanged to MeetRoom, reaching 5,227 FPS and 36 MB with sharper moving hands and shears."
     }
   };
 
@@ -291,22 +291,22 @@
     coffee_martini: {
       src: "assets/video/coffee_martini.mp4",
       poster: "assets/img/posters/coffee_martini.jpg",
-      stats: "<strong>coffee_martini (7k, N3DV):</strong> Held-out cam00 reaches 28.84 dB PSNR at 1,671 FPS and 81 MB CPS with 7.0% active non-DC rows."
+      stats: "<strong>coffee_martini (7k, N3DV):</strong> Held-out cam00 reaches 28.84 dB PSNR at 3,022 FPS and 81 MB CPS with 7.0% active non-DC rows."
     },
     flame_salmon: {
       src: "assets/video/flame_salmon.mp4",
       poster: "assets/img/posters/flame_salmon.jpg",
-      stats: "<strong>flame_salmon (7k, N3DV):</strong> Held-out cam00 reaches 29.14 dB PSNR at 1,692 FPS and 90 MB CPS with 7.3% active non-DC rows."
+      stats: "<strong>flame_salmon (7k, N3DV):</strong> Held-out cam00 reaches 29.14 dB PSNR at 2,980 FPS and 90 MB CPS with 7.3% active non-DC rows."
     },
     Theater: {
       src: "assets/video/Theater.mp4",
       poster: "assets/img/posters/Theater.jpg",
-      stats: "<strong>Theater (20k, Technicolor):</strong> Held-out cam10 reaches 33.16 dB PSNR at 892 FPS, keeping the moving puppet's teeth distinct without motion smearing."
+      stats: "<strong>Theater (20k, Technicolor):</strong> Held-out cam10 reaches 33.16 dB PSNR at 1,723 FPS, keeping the moving puppet's teeth distinct without motion smearing."
     },
     Fabien: {
       src: "assets/video/Fabien.mp4",
       poster: "assets/img/posters/Fabien.jpg",
-      stats: "<strong>Fabien (20k, Technicolor):</strong> Held-out cam10 reaches 36.04 dB PSNR at 1,415 FPS and 94 MB CPS with fine facial and fabric detail."
+      stats: "<strong>Fabien (20k, Technicolor):</strong> Held-out cam10 reaches 36.04 dB PSNR at 2,741 FPS and 94 MB CPS with fine facial and fabric detail."
     },
     Birthday: {
       src: "assets/video/Birthday.mp4",
@@ -316,12 +316,12 @@
     Train: {
       src: "assets/video/Train.mp4",
       poster: "assets/img/posters/Train.jpg",
-      stats: "<strong>Train (20k, Technicolor):</strong> Held-out cam10 reaches 32.57 dB PSNR at 1,107 FPS and 185 MB CPS across fast horizontal motion."
+      stats: "<strong>Train (20k, Technicolor):</strong> Held-out cam10 reaches 32.57 dB PSNR at 1,904 FPS and 185 MB CPS across fast horizontal motion."
     },
     trimming: {
       src: "assets/video/trimming.mp4",
       poster: "assets/img/posters/trimming.jpg",
-      stats: "<strong>trimming (7k, MeetRoom):</strong> Held-out cam00 reaches 32.76 dB PSNR at 2,469 FPS and 36 MB CPS (5.6× smaller than 7k Uniform 4DSH)."
+      stats: "<strong>trimming (7k, MeetRoom):</strong> Held-out cam00 reaches 32.76 dB PSNR at 5,227 FPS and 36 MB CPS (5.6× smaller than 7k Uniform 4DSH)."
     }
   };
 

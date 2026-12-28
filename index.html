@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Flash4DGS · Fast and Compact 4D Gaussian Splatting for Dynamic Scene Rendering</title>
-<meta name="description" content="Flash4DGS (ICLR 2027): Fast and Compact 4D Gaussian Splatting for Dynamic Scene Rendering — 1,841 FPS, 71 MB compact prefix storage (CPS), 6.4 min training, and 32.34 dB PSNR on Neural 3D Video.">
+<meta name="description" content="Flash4DGS (ICLR 2027): Fast and Compact 4D Gaussian Splatting for Dynamic Scene Rendering — 3,387 FPS, 71 MB compact prefix storage (CPS), 1.4 min training, and 32.34 dB PSNR on Neural 3D Video.">
 <meta property="og:title" content="Flash4DGS: Fast and Compact 4D Gaussian Splatting for Dynamic Scene Rendering">
-<meta property="og:description" content="ICLR 2027 · 1,841 FPS on N3DV with 6.4% active non-DC 4DSH rows, 4.8×–10.1× smaller models, and 6.4 min training.">
+<meta property="og:description" content="ICLR 2027 · 3,387 FPS on N3DV with 6.4% active non-DC 4DSH rows, 4.8×–10.1× smaller models, and 1.4 min training.">
 <meta property="og:url" content="https://bincver.github.io/Flash4DGS/">
 <meta property="og:image" content="https://bincver.github.io/Flash4DGS/assets/img/og.jpg">
 <meta name="twitter:card" content="summary_large_image">
@@ -22,7 +22,7 @@
     <a href="#studio">4D Studio &amp; Upload</a>
     <a href="#videos">Trajectory Gallery</a>
     <a href="#method">Method &amp; CPS</a>
-    <a href="#speed">1,841 FPS Breakdown</a>
+    <a href="#speed">3,387 FPS Breakdown</a>
     <a href="#benchmarks">Benchmarks</a>
     <a href="#weights">Weights</a>
     <a href="#citation">Citation</a>
@@ -87,7 +87,7 @@
     </div>
 
     <p class="release-note">
-      Verification-gated 4D spherical-harmonic growth paired with <strong>Compact Prefix Storage (CPS)</strong> and a fused CUDA 4D inference rasterizer.
+      Verification-gated 4D spherical-harmonic growth paired with <strong>Compact Prefix Storage (CPS)</strong> and a fused 4D rasterizer with factorized 4D slicing.
     </p>
 
     <!-- Hero Showcase Reel (.tz) -->
@@ -129,9 +129,9 @@
     <!-- Hairline 4-Column KPI Band -->
     <dl class="stat-row" aria-label="Headline Neural 3D Video metrics">
       <div class="stat-cell">
-        <dd>1,841 FPS</dd>
+        <dd>3,387 FPS</dd>
         <dt>Rendering Speed on N3DV</dt>
-        <p>4.66× 7k Uniform 4DSH · 2,377 FPS on MeetRoom</p>
+        <p>8.57× 7k Uniform 4DSH · 4,786 FPS on MeetRoom</p>
       </div>
       <div class="stat-cell">
         <dd>6.4%</dd>
@@ -145,8 +145,8 @@
       </div>
       <div class="stat-cell">
         <dd>32.34 dB</dd>
-        <dt>6.4 min Training Time</dt>
-        <p>+0.86 dB over 7k Uniform · 7.6× shorter than 30k</p>
+        <dt>1.4 min Training Time</dt>
+        <p>+0.86 dB over 7k Uniform · 35× shorter than 30k</p>
       </div>
     </dl>
   </section>
@@ -164,7 +164,7 @@
           <video id="splitBase" src="assets/video/split/coffee_martini_uniform.mp4" muted loop playsinline autoplay></video>
           <video class="over" id="splitOurs" src="assets/video/split/coffee_martini_ours.mp4" muted loop playsinline autoplay></video>
           <span class="chip left" id="splitChipLeft">Uniform 4DSH (7k) · 369 FPS · 370 MB</span>
-          <span class="chip right" id="splitChipRight">Flash4DGS (7k) · 1,671 FPS · 81 MB</span>
+          <span class="chip right" id="splitChipRight">Flash4DGS (7k) · 3,022 FPS · 81 MB</span>
           <div class="handle">
             <div class="knob" aria-hidden="true">
               <svg viewBox="0 0 24 24"><polyline points="9 7 4 12 9 17"/><polyline points="15 7 20 12 15 17"/></svg>
@@ -204,8 +204,8 @@
 
         <div class="side-kpi">
           <div>
-            <strong id="splitKpiFps">4.5×</strong>
-            <span id="splitKpiFpsSub">1,671 vs. 369 FPS</span>
+            <strong id="splitKpiFps">8.2×</strong>
+            <span id="splitKpiFpsSub">3,022 vs. 369 FPS</span>
           </div>
           <div>
             <strong id="splitKpiSize">4.6×</strong>
@@ -281,8 +281,8 @@
     <div class="bibtex" style="margin-top: 16px;">
       <button class="bibtex-copy" type="button" data-copy-target="liveCli">Copy</button>
       <pre id="liveCli"># Stream live 4D Gaussians &amp; prefix-band growth into the Flash4DGS Live Training Studio while training (zero overhead when disconnected):
-python train.py -s data/N3V/sear_steak -m output/sear_steak --dynamic --backbone flash4dgs --verified_growth --max_band 5 --live_port 6010
-# Local GPU: click "Connect Live train.py" above (http://127.0.0.1:6010) or open http://127.0.0.1:6010 directly.
+bash scripts/train/n3dv.sh sear_steak outputs/n3dv --live_port 6010 --live_keep_alive
+# Local GPU: click "Connect Live" above (http://127.0.0.1:6010) or open http://127.0.0.1:6010 directly.
 # Remote GPU via SSH: ssh -L 6010:127.0.0.1:6010 user@gpu-server, then connect to http://127.0.0.1:6010 above.</pre>
     </div>
   </section>
@@ -325,7 +325,7 @@ python train.py -s data/N3V/sear_steak -m output/sear_steak --dynamic --backbone
     </div>
 
     <p class="scene-note" id="compStats">
-      <strong>coffee_martini (7k, N3DV):</strong> Held-out cam00 reaches 28.84 dB PSNR at 1,671 FPS and 81 MB CPS with 7.0% active non-DC rows.
+      <strong>coffee_martini (7k, N3DV):</strong> Held-out cam00 reaches 28.84 dB PSNR at 3,022 FPS and 81 MB CPS with 7.0% active non-DC rows.
     </p>
   </section>
 
@@ -339,7 +339,7 @@ python train.py -s data/N3V/sear_steak -m output/sear_steak --dynamic --backbone
     <div class="abstract-grid">
       <div class="abstract-text">
         <p>
-          Extending spherical harmonics with temporal cosine modes triples per-Gaussian appearance tables from 16 to 48 RGB rows, yet primitives contribute unequally to rendered pixels and differ in directional versus temporal variation demand. Indirect proxies—motion, visibility, or scalar residual magnitude—cannot reliably allocate parameters that couple through alpha compositing, while uniform 4DSH inflates storage and overfits view- and time-specific residuals.
+          Extending spherical harmonics with temporal cosine modes triples per-Gaussian appearance tables from 16 to 48 RGB rows, yet primitives contribute unequally to rendered pixels and differ in directional versus temporal variation demand. Indirect proxies—motion, visibility, or scalar residual magnitude—cannot reliably allocate parameters that couple through alpha compositing, while Uniform 4DSH inflates storage and overfits view- and time-specific residuals.
         </p>
         <p>
           Starting from DC-only base color, <strong>Flash4DGS</strong> partitions the 47 higher-order rows into five ordered prefix bands
@@ -368,7 +368,7 @@ python train.py -s data/N3V/sear_steak -m output/sear_steak --dynamic --backbone
         <p>Normalized pairwise inner products <code>ρᵢ ∈ [−1, 1]</code> measure cross-observation directional consistency. Primitives with <code>ρᵢ &gt; 0</code> take bounded steps scaled by <code>r√ρᵢ</code> into a fixed joint proposal <code>θ<sub>𝒫</sub></code>.</p>
       </div>
       <div class="protocol-cell">
-        <div class="protocol-num">Sec. 3.4 · Verify</div>
+        <div class="protocol-num">Sec. 3.3 · Verify</div>
         <h3>Rendering-Verified Band Activation</h3>
         <p>Full joint rendering evaluates <code>θ<sub>𝒫</sub></code> sequentially on disjoint sets <code>ℛ</code> and <code>𝒱</code> outside <code>𝒲</code> to guard against compositing coupling; band <em>j</em> activates only if both losses drop past <code>τ<sub>𝒟</sub> = τ<sub>rel</sub>ℒ<sub>𝒟</sub>(θ)</code>.</p>
       </div>
@@ -400,19 +400,19 @@ python train.py -s data/N3V/sear_steak -m output/sear_steak --dynamic --backbone
     </div>
   </section>
 
-  <!-- ==================== 1,841 FPS BREAKDOWN ==================== -->
+  <!-- ==================== 3,387 FPS BREAKDOWN ==================== -->
   <section class="wrap band" id="speed">
     <div class="section-heading">
-      <h2>Sources of the 1,841 FPS Speedup</h2>
-      <p>Co-designing a fused forward-only 4D CUDA rasterizer with narrower temporal support and Compact Prefix Storage (CPS) delivers 4.66× end-to-end acceleration.</p>
+      <h2>Efficiency &amp; 3,387 FPS Breakdown</h2>
+      <p>Combining our fused forward-only 4D rasterizer with narrower temporal support and Compact Prefix Storage (CPS) delivers 8.57× faster rendering on N3DV and 35× shorter training than 30k Uniform 4DSH.</p>
     </div>
 
     <figure class="fig-block">
-      <img src="assets/img/fps-breakdown.png" alt="Rendering throughput and storage breakdown on N3DV" loading="lazy">
+      <img src="assets/img/fps-breakdown.png" alt="Efficiency breakdown on N3DV" loading="lazy">
       <figcaption>
-        <strong>Rendering throughput and storage breakdown on N3DV.</strong>
-        (a) Cumulative throughput progression from PyTorch-sliced Uniform 4DSH to Flash4DGS.
-        (b) Single-session interleaved split on the same forward-only inference kernel separating narrower temporal support from skipping inactive 4DSH rows in CPS, with bit-identical renders and 5.5× smaller checkpoint storage.
+        <strong>Efficiency breakdown on N3DV.</strong>
+        (a) Cumulative 7k rendering progression from PyTorch-sliced Uniform 4DSH to Flash4DGS on our fused forward-only 4D rasterizer (2.06× same-kernel gain from narrower temporal support and CPS).
+        (b) Training-time reduction from 30k (49 min) and 7k (5.9 min) Uniform 4DSH to Flash4DGS (1.4 min, 35× overall), alongside 5.5× checkpoint-storage compression.
       </figcaption>
     </figure>
 
@@ -423,41 +423,41 @@ python train.py -s data/N3V/sear_steak -m output/sear_steak --dynamic --backbone
           <div class="bar-row">
             <span class="bar-label is-ours">MeetRoom · Flash4DGS</span>
             <div class="bar-track"><div class="bar-fill teal" style="width: 100%;"></div></div>
-            <span class="bar-val is-ours">2,377</span>
+            <span class="bar-val is-ours">4,786</span>
           </div>
           <div class="bar-row">
             <span class="bar-label">MeetRoom · Uniform 4DSH</span>
-            <div class="bar-track"><div class="bar-fill" style="width: 23.4%;"></div></div>
+            <div class="bar-track"><div class="bar-fill" style="width: 11.6%;"></div></div>
             <span class="bar-val">557</span>
           </div>
           <div class="bar-row">
             <span class="bar-label is-ours">N3DV · Flash4DGS</span>
-            <div class="bar-track"><div class="bar-fill teal" style="width: 77.5%;"></div></div>
-            <span class="bar-val is-ours">1,841</span>
+            <div class="bar-track"><div class="bar-fill teal" style="width: 70.8%;"></div></div>
+            <span class="bar-val is-ours">3,387</span>
           </div>
           <div class="bar-row">
             <span class="bar-label">N3DV · Uniform 4DSH</span>
-            <div class="bar-track"><div class="bar-fill" style="width: 16.6%;"></div></div>
+            <div class="bar-track"><div class="bar-fill" style="width: 8.3%;"></div></div>
             <span class="bar-val">395</span>
           </div>
           <div class="bar-row">
             <span class="bar-label is-ours">Technicolor · Flash4DGS</span>
-            <div class="bar-track"><div class="bar-fill teal" style="width: 47.7%;"></div></div>
-            <span class="bar-val is-ours">1,135</span>
+            <div class="bar-track"><div class="bar-fill teal" style="width: 42.5%;"></div></div>
+            <span class="bar-val is-ours">2,034</span>
           </div>
           <div class="bar-row">
             <span class="bar-label">Technicolor · Uniform 4DSH</span>
-            <div class="bar-track"><div class="bar-fill" style="width: 12.5%;"></div></div>
+            <div class="bar-track"><div class="bar-fill" style="width: 6.2%;"></div></div>
             <span class="bar-val">296</span>
           </div>
           <div class="bar-row">
             <span class="bar-label is-ours">VRU · Flash4DGS</span>
-            <div class="bar-track"><div class="bar-fill teal" style="width: 36.8%;"></div></div>
-            <span class="bar-val is-ours">875</span>
+            <div class="bar-track"><div class="bar-fill teal" style="width: 46.1%;"></div></div>
+            <span class="bar-val is-ours">2,205</span>
           </div>
           <div class="bar-row">
             <span class="bar-label">VRU · Uniform 4DSH</span>
-            <div class="bar-track"><div class="bar-fill" style="width: 7.8%;"></div></div>
+            <div class="bar-track"><div class="bar-fill" style="width: 3.9%;"></div></div>
             <span class="bar-val">186</span>
           </div>
         </div>
@@ -551,10 +551,10 @@ python train.py -s data/N3V/sear_steak -m output/sear_steak --dynamic --backbone
           <tr><td>4DGS*</td><td>30.15</td><td>0.031</td><td>0.017</td><td>0.049</td><td>81</td><td>2315</td><td>3.51M</td><td>5.1 h</td></tr>
           <tr><td>Ex4DGS*</td><td>31.53</td><td>0.034</td><td>0.018</td><td>0.060</td><td>82</td><td>121</td><td>0.27M</td><td>0.6 h‡</td></tr>
           <tr><td>Mango-GS*</td><td>28.55</td><td>0.051</td><td>0.030</td><td>0.077</td><td>79</td><td>113</td><td>0.37M</td><td>—</td></tr>
-          <tr class="group-row"><td colspan="9">4DGS backbone (FastGS rasterizer)</td></tr>
+          <tr class="group-row"><td colspan="9">4DGS backbone</td></tr>
           <tr><td>Uniform 4DSH (30k)</td><td>31.68</td><td>0.033</td><td>0.018</td><td>0.047</td><td class="r3">312</td><td>714</td><td>1.11M</td><td>49 m</td></tr>
-          <tr><td>Uniform 4DSH (7k)</td><td>31.48</td><td>0.031</td><td class="r3">0.016</td><td>0.049</td><td class="r2">395</td><td>342</td><td>0.53M</td><td class="r1">5.9 m</td></tr>
-          <tr class="ours-row"><td>Flash4DGS (7k, Ours · 6.4% active rows)</td><td class="r1">32.34</td><td class="r3">0.028</td><td class="r2">0.015</td><td class="r3">0.046</td><td class="r1">1841</td><td>71</td><td>0.60M</td><td class="r2">6.4 m</td></tr>
+          <tr><td>Uniform 4DSH (7k)</td><td>31.48</td><td>0.031</td><td class="r3">0.016</td><td>0.049</td><td class="r2">395</td><td>342</td><td>0.53M</td><td class="r2">5.9 m</td></tr>
+          <tr class="ours-row"><td>Flash4DGS (7k, Ours · 6.4% active rows)</td><td class="r1">32.34</td><td class="r3">0.028</td><td class="r2">0.015</td><td class="r3">0.046</td><td class="r1">3387</td><td>71</td><td>0.60M</td><td class="r1">1.4 m</td></tr>
         </tbody>
       </table>
     </div>
@@ -579,8 +579,8 @@ python train.py -s data/N3V/sear_steak -m output/sear_steak --dynamic --backbone
           <tr><td>3DGStream*</td><td>30.50</td><td>0.033</td><td>0.016</td><td>0.050</td><td>278</td><td>1261</td><td>0.19M†</td><td>34 m</td></tr>
           <tr><td>QUEEN-s*</td><td>30.65</td><td class="r3">0.028</td><td class="r2">0.013</td><td>0.049</td><td class="r3">526</td><td>181ᶜ</td><td>0.23M†</td><td>23 m</td></tr>
           <tr><td>Swift4D*</td><td class="r3">31.09</td><td class="r3">0.028</td><td class="r3">0.014</td><td class="r2">0.043</td><td>128</td><td>55</td><td>0.17M</td><td class="r3">17 m</td></tr>
-          <tr><td>Uniform 4DSH (7k)</td><td class="r2">31.55</td><td class="r2">0.027</td><td class="r2">0.013</td><td class="r3">0.044</td><td class="r2">557</td><td>252</td><td>0.39M</td><td class="r1">4.1 m</td></tr>
-          <tr class="ours-row"><td>Flash4DGS (7k, Ours · 3.8% active rows)</td><td class="r1">32.32</td><td class="r1">0.026</td><td class="r1">0.012</td><td class="r1">0.042</td><td class="r1">2377</td><td>46</td><td>0.46M</td><td class="r2">4.5 m</td></tr>
+          <tr><td>Uniform 4DSH (7k)</td><td class="r2">31.55</td><td class="r2">0.027</td><td class="r2">0.013</td><td class="r3">0.044</td><td class="r2">557</td><td>252</td><td>0.39M</td><td class="r2">4.1 m</td></tr>
+          <tr class="ours-row"><td>Flash4DGS (7k, Ours · 3.8% active rows)</td><td class="r1">32.32</td><td class="r1">0.026</td><td class="r1">0.012</td><td class="r1">0.042</td><td class="r1">4786</td><td>46</td><td>0.46M</td><td class="r1">0.9 m</td></tr>
         </tbody>
       </table>
     </div>
@@ -607,8 +607,8 @@ python train.py -s data/N3V/sear_steak -m output/sear_steak --dynamic --backbone
           <tr><td>RD4DGS-L6*</td><td>32.10</td><td>—</td><td>—</td><td>0.101</td><td>153</td><td>20ᶜ</td><td>0.53M</td><td>3.0 h</td></tr>
           <tr><td>Ex4DGS*</td><td>33.58</td><td class="r3">0.042</td><td class="r2">0.019</td><td>0.085</td><td>124</td><td>165</td><td>0.45M</td><td>2.3 h</td></tr>
           <tr><td>4D Scaffold-GS*</td><td class="r1">34.05</td><td>—</td><td>—</td><td class="r1">0.069</td><td>40</td><td>385</td><td>1.15M†</td><td>3.5 h</td></tr>
-          <tr><td>Uniform 4DSH (15k)</td><td>32.71</td><td>0.048</td><td>0.025</td><td>0.086</td><td class="r2">296</td><td>399</td><td>0.62M</td><td class="r1">18.1 m</td></tr>
-          <tr class="ours-row"><td>Flash4DGS (20k, Ours · 24.2% active rows)</td><td class="r3">33.79</td><td class="r1">0.040</td><td class="r2">0.019</td><td class="r2">0.072</td><td class="r1">1135</td><td>211</td><td>0.93M</td><td class="r2">28.4 m</td></tr>
+          <tr><td>Uniform 4DSH (15k)</td><td>32.71</td><td>0.048</td><td>0.025</td><td>0.086</td><td class="r2">296</td><td>399</td><td>0.62M</td><td class="r2">18.1 m</td></tr>
+          <tr class="ours-row"><td>Flash4DGS (20k, Ours · 24.2% active rows)</td><td class="r3">33.79</td><td class="r1">0.040</td><td class="r2">0.019</td><td class="r2">0.072</td><td class="r1">2034</td><td>211</td><td>0.93M</td><td class="r1">7.6 m</td></tr>
         </tbody>
       </table>
     </div>
@@ -631,7 +631,7 @@ python train.py -s data/N3V/sear_steak -m output/sear_steak --dynamic --backbone
         </thead>
         <tbody>
           <tr><td>Uniform 4DSH (10k)</td><td>28.96</td><td class="r1">0.040</td><td class="r1">0.021</td><td class="r1">0.062</td><td>186</td><td>552</td><td>0.86M</td><td>11.8 m</td></tr>
-          <tr class="ours-row"><td>Flash4DGS (7k, Ours · 7.6% active rows)</td><td class="r1">29.18</td><td>0.043</td><td>0.023</td><td>0.080</td><td class="r1">875</td><td class="r1">88</td><td class="r1">0.71M</td><td class="r1">8.3 m</td></tr>
+          <tr class="ours-row"><td>Flash4DGS (7k, Ours · 7.6% active rows)</td><td class="r1">29.18</td><td>0.043</td><td>0.023</td><td>0.080</td><td class="r1">2205</td><td class="r1">88</td><td class="r1">0.71M</td><td class="r1">2.0 m</td></tr>
         </tbody>
       </table>
     </div>
@@ -654,8 +654,8 @@ python train.py -s data/N3V/sear_steak -m output/sear_steak --dynamic --backbone
           <tr><td>Ex4DGS + Uniform 4DSH</td><td>33.72</td><td>95</td><td>358</td><td>142</td></tr>
           <tr class="ours-row"><td>Ex4DGS + Flash4DGS (Ours)</td><td class="r1">33.75</td><td class="r1">168</td><td class="r1">152</td><td>138</td></tr>
           <tr class="group-row"><td colspan="5">4DGS backbone (native 4D Gaussian primitives)</td></tr>
-          <tr><td>Uniform 4DSH (15k)</td><td>32.71</td><td>296</td><td>399</td><td class="r1">18</td></tr>
-          <tr class="ours-row"><td>Flash4DGS (20k, Ours)</td><td class="r1">33.79</td><td class="r1">1135</td><td class="r1">211</td><td>28</td></tr>
+          <tr><td>Uniform 4DSH (15k)</td><td>32.71</td><td>296</td><td>399</td><td>18</td></tr>
+          <tr class="ours-row"><td>Flash4DGS (20k, Ours)</td><td class="r1">33.79</td><td class="r1">2034</td><td class="r1">211</td><td class="r1">8</td></tr>
         </tbody>
       </table>
     </div>
@@ -688,7 +688,7 @@ python train.py -s data/N3V/sear_steak -m output/sear_steak --dynamic --backbone
         <div>
           <h3>Neural 3D Video</h3>
           <div class="weight-meta">6 scenes · 7k iters · 1352×1014</div>
-          <div class="weight-stats">32.34 dB · 1,841 FPS · 71 MB mean</div>
+          <div class="weight-stats">32.34 dB · 3,387 FPS · 71 MB mean</div>
         </div>
         <a class="weight-btn" href="https://github.com/BinCVER/Flash4DGS/releases/download/v1.0/flash4dgs-n3dv-7k.zip">flash4dgs-n3dv-7k.zip</a>
       </div>
@@ -696,7 +696,7 @@ python train.py -s data/N3V/sear_steak -m output/sear_steak --dynamic --backbone
         <div>
           <h3>MeetRoom</h3>
           <div class="weight-meta">3 scenes · 7k iters · 1280×720</div>
-          <div class="weight-stats">32.32 dB · 2,377 FPS · 46 MB mean</div>
+          <div class="weight-stats">32.32 dB · 4,786 FPS · 46 MB mean</div>
         </div>
         <a class="weight-btn" href="https://github.com/BinCVER/Flash4DGS/releases/download/v1.0/flash4dgs-meetroom-7k.zip">flash4dgs-meetroom-7k.zip</a>
       </div>
@@ -704,7 +704,7 @@ python train.py -s data/N3V/sear_steak -m output/sear_steak --dynamic --backbone
         <div>
           <h3>Technicolor Light-Field</h3>
           <div class="weight-meta">5 scenes · 20k iters · 2048×1088</div>
-          <div class="weight-stats">33.79 dB · 1,135 FPS · 211 MB mean</div>
+          <div class="weight-stats">33.79 dB · 2,034 FPS · 211 MB mean</div>
         </div>
         <a class="weight-btn" href="https://github.com/BinCVER/Flash4DGS/releases/download/v1.0/flash4dgs-technicolor-20k.zip">flash4dgs-technicolor-20k.zip</a>
       </div>
@@ -712,7 +712,7 @@ python train.py -s data/N3V/sear_steak -m output/sear_steak --dynamic --backbone
         <div>
           <h3>VRU Basketball</h3>
           <div class="weight-meta">2 scenes · 7k iters · 1920×1080</div>
-          <div class="weight-stats">29.18 dB · 875 FPS · 88 MB mean</div>
+          <div class="weight-stats">29.18 dB · 2,205 FPS · 88 MB mean</div>
         </div>
         <a class="weight-btn" href="https://github.com/BinCVER/Flash4DGS/releases/download/v1.0/flash4dgs-vru-7k.zip">flash4dgs-vru-7k.zip</a>
       </div>
